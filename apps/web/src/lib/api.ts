@@ -1,0 +1,128 @@
+import { getAccessToken } from "./supabase";
+import type {
+  AdminOverview,
+  ChatMessageRecord,
+  ChatResponse,
+  ConversationSummary,
+  DocumentQueryResponse,
+  DocumentRecord,
+  ModuleSpec,
+  OrchestrateResponse,
+  PlatformStatus,
+  ResearchReportRecord,
+  StudyArtifactResponse,
+} from "./types";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
+async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = await getAccessToken();
+  const headers = new Headers(init.headers);
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers,
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    const detail = await res.text();
+    throw new Error(`API ${res.status}: ${detail}`);
+  }
+  return (await res.json()) as T;
+}
+
+export const api = {
+  getStatus: () => apiFetch<PlatformStatus>("/api/status"),
+  listModules: () => apiFetch<ModuleSpec[]>("/api/modules"),
+  getModule: (slug: string) => apiFetch<ModuleSpec>(`/api/modules/${slug}`),
+  invokeModule: (slug: string, prompt: string, model?: string) =>
+    apiFetch<{
+      module: string;
+      name: string;
+      stage: number;
+      status: string;
+      model_used: string;
+      provider_status: string;
+      output: string;
+    }>(`/api/modules/${slug}/invoke`, {
+      method: "POST",
+      body: JSON.stringify({ prompt, model }),
+    }),
+
+  listConversations: () => apiFetch<ConversationSummary[]>("/api/chat/conversations"),
+  getMessages: (conversationId: string) =>
+    apiFetch<ChatMessageRecord[]>(`/api/chat/conversations/${conversationId}/messages`),
+  sendChat: (payload: {
+    conversation_id?: string;
+    message: string;
+    model?: string;
+    mode?: "chat" | "orchestrate" | "rag";
+    document_id?: string;
+  }) =>
+    apiFetch<ChatResponse>("/api/chat", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  listDocuments: () => apiFetch<DocumentRecord[]>("/api/documents"),
+  uploadDocument: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return apiFetch<DocumentRecord>("/api/documents/upload", {
+      method: "POST",
+      body: form,
+    });
+  },
+  queryDocuments: (payload: {
+    question: string;
+    document_id?: string;
+    top_k?: number;
+    model?: string;
+  }) =>
+    apiFetch<DocumentQueryResponse>("/api/documents/query", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  generateStudyArtifact: (documentId: string, artifactType: "summary" | "notes" | "quiz") =>
+    apiFetch<StudyArtifactResponse>(`/api/documents/${documentId}/study`, {
+      method: "POST",
+      body: JSON.stringify({ artifact_type: artifactType }),
+    }),
+  deleteDocument: (documentId: string) =>
+    apiFetch<{ deleted: boolean }>(`/api/documents/${documentId}`, {
+      method: "DELETE",
+    }),
+
+  listResearch: () => apiFetch<ResearchReportRecord[]>("/api/research"),
+  runResearch: (payload: { topic: string; depth?: "quick" | "deep"; max_sources?: number; model?: string }) =>
+    apiFetch<ResearchReportRecord>("/api/research", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  orchestrate: (payload: {
+    goal: string;
+    model?: string;
+    include_web_research?: boolean;
+    document_id?: string;
+  }) =>
+    apiFetch<OrchestrateResponse>("/api/orchestrate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listAgentRuns: () => apiFetch<Array<Record<string, unknown>>>("/api/orchestrate/runs"),
+
+  getAdminOverview: () => apiFetch<AdminOverview>("/api/admin/overview"),
+  updateModuleConfig: (slug: string, payload: { enabled?: boolean; default_model?: string }) =>
+    apiFetch<ModuleSpec>(`/api/admin/modules/${slug}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+};

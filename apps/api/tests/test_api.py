@@ -1,0 +1,211 @@
+"""Integration tests for OmniAI FastAPI backend (Stages 1-8)."""
+
+import os
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core.config import get_settings
+from app.db import repository as repo_mod
+from app.main import create_app
+
+
+@pytest.fixture()
+def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    db_file = tmp_path / "test_omniai.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
+    monkeypatch.setenv("AUTH_MODE", "dev")
+    monkeypatch.setenv("DEMO_FALLBACK", "true")
+    monkeypatch.setenv("SUPABASE_SECRET_KEY", "")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "")
+    get_settings.cache_clear()
+    repo_mod._repo = None
+
+    app = create_app()
+    with TestClient(app) as tc:
+        yield tc
+
+    get_settings.cache_clear()
+    repo_mod._repo = None
+
+
+def test_health_and_status(client: TestClient):
+    res = client.get("/health")
+    assert res.status_code == 200
+    assert res.json() == {"status": "ok"}
+
+    status_res = client.get("/api/status")
+    assert status_res.status_code == 200
+    body = status_res.json()
+    assert body["database"]["backend"] == "sqlite-dev-fallback"
+    assert body["auth"]["mode"] == "dev"
+    assert "ollama" in body
+
+
+def test_stage1_chat_conversation_flow(client: TestClient):
+    res = client.post(
+        "/api/chat",
+        json={"message": "Explain Retrieval-Augmented Generation briefly.", "mode": "chat"},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    conv_id = data["conversation_id"]
+    assert conv_id
+    assert data["reply"]["role"] == "assistant"
+    assert len(data["reply"]["content"]) > 10
+
+    convs = client.get("/api/chat/conversations").json()
+    assert any(c["id"] == conv_id for c in convs)
+
+    msgs = client.get(f"/api/chat/conversations/{conv_id}/messages").json()
+    assert len(msgs) == 2
+
+
+def test_stage2_document_rag_and_study_artifacts(client: TestClient):
+    sample_md = (
+        "# Tamil Nadu EV Policy\n\n"
+        "Electric vehicle charging infrastructure in Tamil Nadu is expanding rapidly "
+        "along major highways and Chennai industrial corridors. Fast DC chargers reduce "
+        "range anxiety for commercial fleets and two-wheelers.\n"
+    ).encode("utf-8")
+
+    upload = client.post(
+        "/api/documents/upload",
+        files={"file": ("tn_ev_notes.md", sample_md, "text/markdown")},
+    )
+    assert upload.status_code == 200
+    doc = upload.json()
+    assert doc["filename"] == "tn_ev_notes.md"
+    assert doc["chunk_count"] >= 1
+
+    rag_res = client.post(
+        "/api/documents/query",
+        json={"question": "What reduces range anxiety in Tamil Nadu?", "document_id": doc["id"]},
+    )
+    assert rag_res.status_code == 200
+    q_data = rag_res.json()
+    assert len(q_data["citations"]) >= 1
+    assert "Tamil Nadu" in q_data["citations"][0]["excerpt"]
+
+    study_res = client.post(
+        f"/api/documents/{doc['id']}/study",
+        json={"artifact_type": "notes"},
+    )
+    assert study_res.status_code == 200
+    assert study_res.json()["artifact_type"] == "notes"
+
+    del_res = client.delete(f"/api/documents/{doc['id']}")
+    assert del_res.status_code == 200
+    assert del_res.json()["deleted"] is True
+
+
+def test_stage3_research_and_stage4_orchestrator(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    # Mock external web call so tests run deterministically offline
+    from app.db.models import ResearchSource
+    from app.services.research import research_service
+
+    async def fake_search(query: str, max_sources: int = 5):
+        return [
+            ResearchSource(
+                title="EV Charging Expansion Report",
+                url="https://example.com/ev-charging",
+                snippet=f"Mocked research evidence for {query}",
+                domain="example.com",
+            )
+        ]
+
+    monkeypatch.setattr(research_service, "search_web", fake_search)
+
+    res = client.post(
+        "/api/research",
+        json={"topic": "EV charging trends in Tamil Nadu", "depth": "quick", "max_sources": 3},
+    )
+    assert res.status_code == 200
+    report = res.json()
+    assert report["topic"] == "EV charging trends in Tamil Nadu"
+    assert len(report["sources"]) == 1
+
+    orch = client.post(
+        "/api/orchestrate",
+        json={
+            "goal": "Research EV charging trends in Tamil Nadu and prepare a slide presentation.",
+            "include_web_research": True,
+        },
+    )
+    assert orch.status_code == 200
+    orch_data = orch.json()
+    assert "Planner Agent" in orch_data["selected_agents"]
+    assert "Research Agent" in orch_data["selected_agents"]
+    assert "Validation Agent" in orch_data["selected_agents"]
+    assert orch_data["validated"] is True
+    assert len(orch_data["trace"]) >= 3
+
+
+def test_modules_and_admin_endpoints(client: TestClient):
+    mods = client.get("/api/modules").json()
+    assert len(mods) >= 12
+    slugs = {m["slug"] for m in mods}
+    assert {"chat", "documents", "research", "orchestrator", "coding-agent", "data-analyst"}.issubset(slugs)
+
+    invoke_res = client.post(
+        "/api/modules/coding-agent/invoke",
+        json={"prompt": "Write a health check route in FastAPI."},
+    )
+    assert invoke_res.status_code == 200
+    assert invoke_res.json()["module"] == "coding-agent"
+
+    patch_res = client.patch(
+        "/api/admin/modules/image-studio",
+        json={"enabled": False, "default_model": "llama3.2:latest"},
+    )
+    assert patch_res.status_code == 200
+    assert patch_res.json()["enabled"] is False
+
+    overview = client.get("/api/admin/overview").json()
+    assert "metrics" in overview
+    assert len(overview["audit_logs"]) >= 1
+
+
+def test_supabase_es256_jwks_auth_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from types import SimpleNamespace
+    from cryptography.hazmat.primitives.asymmetric import ec
+    import jwt as pyjwt
+    from app.core import auth as auth_mod
+
+    private_key = ec.generate_private_key(ec.SECP256R1())
+    public_key = private_key.public_key()
+
+    db_file = tmp_path / "test_auth.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
+    monkeypatch.setenv("AUTH_MODE", "supabase")
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    monkeypatch.setenv("SUPABASE_JWKS_URL", "https://example.supabase.co/auth/v1/.well-known/jwks.json")
+    get_settings.cache_clear()
+    auth_mod._get_jwks_client.cache_clear()
+    repo_mod._repo = None
+
+    monkeypatch.setattr(
+        auth_mod,
+        "_get_jwks_client",
+        lambda _url: SimpleNamespace(get_signing_key_from_jwt=lambda _tok: SimpleNamespace(key=public_key)),
+    )
+
+    token = pyjwt.encode(
+        {"sub": "user-123", "email": "dev@omniai.test", "role": "authenticated", "aud": "authenticated"},
+        private_key,
+        algorithm="ES256",
+        headers={"kid": "test-kid"},
+    )
+
+    with TestClient(create_app()) as tc:
+        unauth = tc.get("/api/chat/conversations")
+        assert unauth.status_code == 401
+
+        authed = tc.get("/api/chat/conversations", headers={"Authorization": f"Bearer {token}"})
+        assert authed.status_code == 200
+        assert authed.json() == []
+
+    get_settings.cache_clear()
+    repo_mod._repo = None
