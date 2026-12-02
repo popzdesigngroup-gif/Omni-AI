@@ -12,20 +12,23 @@ jobs:
   supabase-migrate:
     name: Apply Supabase PostgreSQL + pgvector Schema
     runs-on: ubuntu-latest
-    if: ${{ secrets.SUPABASE_DB_URL != '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Apply migration to Supabase Postgres
+      - name: Apply migration to Supabase Postgres (when SUPABASE_DB_URL secret is set)
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-        run: psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/001_initial_schema.sql
+        run: |
+          if [ -z "${SUPABASE_DB_URL:-}" ]; then
+            echo "Skipping Supabase migration: SUPABASE_DB_URL secret is not configured."
+            exit 0
+          fi
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/001_initial_schema.sql
 
   deploy-web-vercel:
     name: Deploy Next.js Frontend to Vercel
     runs-on: ubuntu-latest
-    if: ${{ secrets.VERCEL_TOKEN != '' && secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID != '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -35,13 +38,17 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Install Vercel CLI & deploy
+      - name: Build and deploy with Vercel (when Vercel secrets are set)
         working-directory: apps/web
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         run: |
+          if [ -z "${VERCEL_TOKEN:-}" ] || [ -z "${VERCEL_ORG_ID:-}" ] || [ -z "${VERCEL_PROJECT_ID:-}" ]; then
+            echo "Skipping Vercel deploy: VERCEL_TOKEN / VERCEL_ORG_ID / VERCEL_PROJECT_ID secrets are not configured."
+            exit 0
+          fi
           npx -y vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN"
           npx -y vercel@latest build --prod --token="$VERCEL_TOKEN"
           npx -y vercel@latest deploy --prebuilt --prod --token="$VERCEL_TOKEN"
