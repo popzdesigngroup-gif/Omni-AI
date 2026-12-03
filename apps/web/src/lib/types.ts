@@ -164,3 +164,39 @@ export interface AdminOverview {
   workspace_id: string;
   auth_provider: string;
 }
+
+
+export interface DailyTaskRecord {
+  id: string;
+  title: string;
+  priority: "low" | "medium" | "high";
+  due_label: string | null;
+  completed: boolean;
+  created_at: string;
+}
+
+export interface NewsItem {
+  title: string;
+  url: string;
+  source: string;
+  published_at: string;
+  summary: string;
+}
+
+export interface DailyBriefingResponse {
+  briefing: string;
+  news: NewsItem[];
+  pending_tasks: number;
+  documents_count: number;
+  model_used: string;
+  provider_status: string;
+}
+
+export interface CodingAssistResponse {
+  language: string;
+  task_type: string;
+  response: string;
+  syntax_check: string;
+  model_used: string;
+  provider_status: string;
+}

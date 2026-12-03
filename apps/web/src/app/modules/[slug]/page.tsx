@@ -1,10 +1,12 @@
 "use client";
 
 import React, { use, useEffect, useId, useState } from "react";
-import { Play, Sparkles } from "lucide-react";
+import { Mic, MicOff, Play, Sparkles, Volume2, VolumeX } from "lucide-react";
 import { api } from "@/lib/api";
 import type { ModuleSpec } from "@/lib/types";
 import { useAnnouncer } from "@/components/LiveAnnouncer";
+import { useJarvisVoice } from "@/hooks/useJarvisVoice";
+import { FaceVisionPanel } from "@/components/FaceVisionModal";
 
 export default function ModuleWorkspacePage({
   params,
@@ -19,8 +21,23 @@ export default function ModuleWorkspacePage({
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Coding Agent state
+  const [language, setLanguage] = useState("python");
+  const [taskType, setTaskType] = useState<"generate" | "debug" | "refactor" | "test" | "explain">("generate");
+  const [codeContext, setCodeContext] = useState("");
+
+  // Face recognition state for voice-assistant studio
+  const [recognizedUser, setRecognizedUser] = useState<string | null>(null);
+
   const promptId = useId();
+  const langId = useId();
+  const taskTypeId = useId();
+  const codeContextId = useId();
   const { announce } = useAnnouncer();
+
+  const voice = useJarvisVoice((transcript) => {
+    setPrompt(transcript);
+  });
 
   useEffect(() => {
     api
@@ -38,10 +55,28 @@ export default function ModuleWorkspacePage({
     setRunning(true);
     setError(null);
     try {
-      const res = await api.invokeModule(slug, prompt.trim());
-      setOutput(res.output);
-      setMeta(`Model: ${res.model_used} • Provider: ${res.provider_status}`);
-      announce(`${res.name} finished processing.`);
+      if (slug === "coding-agent") {
+        const res = await api.assistCoding({
+          prompt: prompt.trim(),
+          language,
+          task_type: taskType,
+          code_context: codeContext.trim() || undefined,
+        });
+        setOutput(res.response);
+        setMeta(`Model: ${res.model_used} • Language: ${res.language} • Syntax: ${res.syntax_check}`);
+      } else {
+        const prefix =
+          slug === "voice-assistant" && recognizedUser
+            ? `[Verified Operator on Camera: ${recognizedUser}] `
+            : "";
+        const res = await api.invokeModule(slug, prefix + prompt.trim());
+        setOutput(res.output);
+        setMeta(`Model: ${res.model_used} • Provider: ${res.provider_status}`);
+        if (slug === "voice-assistant") {
+          voice.speak(res.output);
+        }
+      }
+      announce(`${mod?.name ?? slug} finished processing.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Invocation failed.");
     } finally {
@@ -64,7 +99,7 @@ export default function ModuleWorkspacePage({
           {mod && <span className="pill">Stage {mod.stage} — {mod.category}</span>}
           {mod && (
             <span className={`pill ${mod.status === "live" ? "pill-live" : "pill-preview"}`}>
-              {mod.status === "live" ? "Live Core" : "Interactive Specialist Preview"}
+              {mod.status === "live" ? "Live Core" : "Interactive Specialist Workspace"}
             </span>
           )}
         </div>
@@ -86,10 +121,55 @@ export default function ModuleWorkspacePage({
         )}
       </section>
 
+      {slug === "voice-assistant" && (
+        <section className="card" aria-labelledby="face-vision-heading">
+          <h2 id="face-vision-heading" style={{ marginTop: 0, fontSize: "1.15rem" }}>
+            Optical Face Recognition & Operator Identity
+          </h2>
+          <FaceVisionPanel onRecognized={setRecognizedUser} />
+        </section>
+      )}
+
       <section className="card" aria-labelledby="invoke-heading">
-        <h2 id="invoke-heading" style={{ marginTop: 0, fontSize: "1.15rem" }}>
-          Interactive Module Sandbox
-        </h2>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.6rem", marginBottom: "0.75rem" }}>
+          <h2 id="invoke-heading" style={{ margin: 0, fontSize: "1.15rem" }}>
+            {slug === "coding-agent"
+              ? "Coding Assistant Studio"
+              : slug === "voice-assistant"
+                ? "Live Voice Agent (Speech-to-Text + TTS)"
+                : "Interactive Module Sandbox"}
+          </h2>
+
+          {slug === "voice-assistant" && (
+            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className={`btn ${voice.listening ? "btn-primary" : ""}`}
+                onClick={voice.toggleListening}
+              >
+                {voice.listening ? <MicOff size={15} aria-hidden="true" /> : <Mic size={15} aria-hidden="true" />}
+                <span>{voice.listening ? "Stop Listening" : "Speak Command"}</span>
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  if (voice.speaking) voice.stopSpeaking();
+                  voice.setVoiceReplyEnabled(!voice.voiceReplyEnabled);
+                }}
+              >
+                {voice.voiceReplyEnabled ? <Volume2 size={15} aria-hidden="true" /> : <VolumeX size={15} aria-hidden="true" />}
+                <span>{voice.voiceReplyEnabled ? "Voice Reply On" : "Voice Reply Muted"}</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {voice.voiceError && (
+          <p role="alert" style={{ color: "var(--accent-amber)", marginTop: 0 }}>
+            {voice.voiceError}
+          </p>
+        )}
 
         {mod && mod.sample_prompts.length > 0 && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", marginBottom: "0.9rem" }}>
@@ -107,6 +187,37 @@ export default function ModuleWorkspacePage({
         )}
 
         <form onSubmit={handleInvoke} style={{ display: "grid", gap: "0.85rem" }}>
+          {slug === "coding-agent" && (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "0.75rem" }}>
+              <div className="field">
+                <label htmlFor={langId}>Language</label>
+                <select id={langId} className="select" value={language} onChange={(e) => setLanguage(e.target.value)}>
+                  <option value="python">Python</option>
+                  <option value="typescript">TypeScript</option>
+                  <option value="javascript">JavaScript</option>
+                  <option value="sql">PostgreSQL / SQL</option>
+                  <option value="go">Go</option>
+                  <option value="rust">Rust</option>
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor={taskTypeId}>Mode</label>
+                <select
+                  id={taskTypeId}
+                  className="select"
+                  value={taskType}
+                  onChange={(e) => setTaskType(e.target.value as typeof taskType)}
+                >
+                  <option value="generate">Generate Code</option>
+                  <option value="debug">Debug & Fix Errors</option>
+                  <option value="refactor">Refactor & Optimize</option>
+                  <option value="test">Write Unit Tests</option>
+                  <option value="explain">Explain Code</option>
+                </select>
+              </div>
+            </div>
+          )}
+
           <div className="field">
             <label htmlFor={promptId}>Task Input</label>
             <textarea
@@ -123,6 +234,19 @@ export default function ModuleWorkspacePage({
               required
             />
           </div>
+
+          {slug === "coding-agent" && (
+            <div className="field">
+              <label htmlFor={codeContextId}>Optional Existing Code / Stack Trace</label>
+              <textarea
+                id={codeContextId}
+                className="textarea"
+                value={codeContext}
+                onChange={(e) => setCodeContext(e.target.value)}
+                placeholder="Paste code to debug, refactor, or write tests for..."
+              />
+            </div>
+          )}
 
           <div style={{ display: "flex", justifyContent: "flex-end" }}>
             <button type="submit" className="btn btn-primary" disabled={running || !mod?.enabled}>

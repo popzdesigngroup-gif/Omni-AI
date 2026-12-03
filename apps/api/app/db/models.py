@@ -139,3 +139,39 @@ class ModuleConfigUpdate(BaseModel):
     enabled: Optional[bool] = None
     default_model: Optional[str] = None
     config: Optional[dict[str, Any]] = None
+
+
+class DailyTaskCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=300)
+    priority: Literal["low", "medium", "high"] = "medium"
+    due_label: Optional[str] = None
+
+
+class DailyTaskUpdate(BaseModel):
+    completed: Optional[bool] = None
+    title: Optional[str] = None
+
+
+class DailyTaskRecord(BaseModel):
+    id: str
+    title: str
+    priority: Literal["low", "medium", "high"]
+    due_label: Optional[str] = None
+    completed: bool = False
+    created_at: str
+
+
+class NewsItem(BaseModel):
+    title: str
+    url: str
+    source: str
+    published_at: str = ""
+    summary: str = ""
+
+
+class CodingAssistRequest(BaseModel):
+    prompt: str = Field(..., min_length=2, max_length=16000)
+    language: str = "python"
+    task_type: Literal["generate", "debug", "refactor", "test", "explain"] = "generate"
+    code_context: Optional[str] = None
+    model: Optional[str] = None

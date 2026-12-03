@@ -1,271 +1,447 @@
 "use client";
 
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Bot, CheckCircle2, Play, Sparkles, Zap } from "lucide-react";
+import { useRouter } from "next/navigation";
+import {
+  Bot,
+  Code2,
+  FileText,
+  Globe,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Newspaper,
+  Pause,
+  Play,
+  ScanFace,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import { api } from "@/lib/api";
-import type { ModuleSpec, OrchestrateResponse } from "@/lib/types";
+import { buildOmniGraph, type GraphNode, type NodeCategory } from "@/lib/graphData";
+import type {
+  ConversationSummary,
+  DocumentRecord,
+  ModuleSpec,
+  PlatformStatus,
+  ResearchReportRecord,
+} from "@/lib/types";
+import { JarvisGraph } from "@/components/JarvisGraph";
+import { JarvisHudPanel } from "@/components/JarvisHudPanel";
+import { FaceVisionPanel } from "@/components/FaceVisionModal";
 import { useAnnouncer } from "@/components/LiveAnnouncer";
-import { JarvisCore } from "@/components/JarvisCore";
-import { SpotlightCard } from "@/components/SpotlightCard";
+import { useJarvisVoice } from "@/hooks/useJarvisVoice";
 
-const SAMPLE_GOAL =
-  "Research electric vehicle charging trends in Tamil Nadu, analyze the market and create a presentation outline with chart recommendations.";
-
-const QUICK_DIRECTIVES = [
-  "Research EV charging trends in Tamil Nadu and summarize key opportunities",
-  "Design a production FastAPI + pgvector RAG pipeline with unit tests",
-  "Generate a 5-day multi-channel launch plan for OmniAI",
-];
+const INITIAL_CATEGORIES: Record<NodeCategory, boolean> = {
+  Router: true,
+  Concepts: true,
+  Suites: true,
+  Skills: true,
+  Tools: true,
+  Notes: true,
+  Files: true,
+};
 
 export default function CommandCenterPage() {
-  const [modules, setModules] = useState<ModuleSpec[]>([]);
-  const [goal, setGoal] = useState(SAMPLE_GOAL);
-  const [includeWeb, setIncludeWeb] = useState(true);
-  const [running, setRunning] = useState(false);
-  const [result, setResult] = useState<OrchestrateResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const goalInputId = useId();
-  const webCheckId = useId();
+  const router = useRouter();
   const { announce } = useAnnouncer();
+  const inputId = useId();
+  const faceDialogRef = useRef<HTMLDialogElement>(null);
+  const faceTitleId = useId();
+
+  const [status, setStatus] = useState<PlatformStatus | null>(null);
+  const [modules, setModules] = useState<ModuleSpec[]>([]);
+  const [documents, setDocuments] = useState<DocumentRecord[]>([]);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [reports, setReports] = useState<ResearchReportRecord[]>([]);
+
+  const [enabledCategories, setEnabledCategories] =
+    useState<Record<NodeCategory, boolean>>(INITIAL_CATEGORIES);
+  const [eyes, setEyes] = useState(true);
+  const [holo, setHolo] = useState(true);
+  const [focus, setFocus] = useState(false);
+  const [reflex, setReflex] = useState(true);
+  const [motionPaused, setMotionPaused] = useState(false);
+
+  const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
+  const [recognizedOperator, setRecognizedOperator] = useState<string | null>(null);
+  const [command, setCommand] = useState("");
+  const [running, setRunning] = useState(false);
+  const [speechText, setSpeechText] = useState(
+    "All systems nominal, sir. Neural graph online across 13 specialist subsystems, Ollama local inference, live news briefing, coding assistant, voice agent, and optical face ID."
+  );
+  const [viaSource, setViaSource] = useState("via langgraph · omniai_core");
+
+  const voice = useJarvisVoice((transcript) => {
+    setCommand(transcript);
+  });
 
   useEffect(() => {
-    api.listModules().then(setModules).catch(() => setModules([]));
+    Promise.allSettled([
+      api.getStatus(),
+      api.listModules(),
+      api.listDocuments(),
+      api.listConversations(),
+      api.listResearch(),
+    ]).then(([st, mods, docs, convs, reps]) => {
+      if (st.status === "fulfilled") setStatus(st.value);
+      if (mods.status === "fulfilled") setModules(mods.value);
+      if (docs.status === "fulfilled") setDocuments(docs.value);
+      if (convs.status === "fulfilled") setConversations(convs.value);
+      if (reps.status === "fulfilled") setReports(reps.value);
+    });
   }, []);
 
-  const executeGoal = async (targetGoal: string) => {
-    if (!targetGoal.trim() || running) return;
+  useEffect(() => {
+    const root = document.documentElement;
+    if (motionPaused) {
+      root.setAttribute("data-hud-motion", "paused");
+    } else {
+      root.removeAttribute("data-hud-motion");
+    }
+  }, [motionPaused]);
+
+  // Progressive fallback for <dialog closedby="any">
+  useEffect(() => {
+    const dialog = faceDialogRef.current;
+    if (!dialog || "closedBy" in HTMLDialogElement.prototype) return;
+    let pressedOutside = false;
+    const isOutside = (e: PointerEvent) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    const onDown = (e: PointerEvent) => {
+      pressedOutside = isOutside(e);
+    };
+    const onUp = (e: PointerEvent) => {
+      if (pressedOutside && isOutside(e)) dialog.close();
+    };
+    dialog.addEventListener("pointerdown", onDown);
+    dialog.addEventListener("pointerup", onUp);
+    return () => {
+      dialog.removeEventListener("pointerdown", onDown);
+      dialog.removeEventListener("pointerup", onUp);
+    };
+  }, []);
+
+  const { nodes, edges } = useMemo(
+    () => buildOmniGraph({ modules, documents, conversations, reports }),
+    [modules, documents, conversations, reports]
+  );
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<NodeCategory, number> = {
+      Router: 0,
+      Concepts: 0,
+      Suites: 0,
+      Skills: 0,
+      Tools: 0,
+      Notes: 0,
+      Files: 0,
+    };
+    for (const n of nodes) counts[n.category] += 1;
+    return counts;
+  }, [nodes]);
+
+  const toggleCategory = (cat: NodeCategory) => {
+    setEnabledCategories((prev) => ({ ...prev, [cat]: !prev[cat] }));
+  };
+
+  const handleSelectNode = (node: GraphNode | null) => {
+    setSelectedNode(node);
+    if (node) {
+      setSpeechText(
+        `${node.label} (${node.category})${node.subtitle ? ` — ${node.subtitle}` : ""}. Double-click the node or use the dock to open its workspace.`
+      );
+      setViaSource(`via neural_graph · ${node.id}`);
+    }
+  };
+
+  const handleOpenNode = (node: GraphNode) => {
+    if (node.href && node.href !== "/") {
+      router.push(node.href);
+    }
+  };
+
+  const dispatchCommand = async (rawGoal: string) => {
+    const goal = rawGoal.trim();
+    if (!goal || running) return;
+    const lower = goal.toLowerCase();
     setRunning(true);
-    setError(null);
+    setSpeechText(`Processing directive: "${goal}"...`);
+    setViaSource("via j.a.r.v.i.s · routing");
+
     try {
-      const res = await api.orchestrate({
-        goal: targetGoal.trim(),
-        include_web_research: includeWeb,
-      });
-      setResult(res);
-      announce(`J.A.R.V.I.S. multi-agent workflow completed in ${res.duration_ms} milliseconds.`);
+      // 1. Live News / Morning Briefing intent
+      if (/\b(news|headline|briefing|morning brief)\b/.test(lower)) {
+        const topicMatch = lower.replace(/^(fetch|get|show|give me|today'?s|latest)\s+/i, "").replace(/\b(news|headlines|briefing)\b/gi, "").trim();
+        const brief = await api.getBriefing(topicMatch || "artificial intelligence and technology");
+        const headlinesList = brief.news.slice(0, 4).map((n, i) => `${i + 1}. ${n.title} (${n.source})`).join("\n");
+        const output = `${brief.briefing}\n\nHeadlines:\n${headlinesList}`;
+        setSpeechText(output);
+        setViaSource(`via daily_news · ${brief.model_used}`);
+        voice.speak(brief.briefing);
+      }
+      // 2. Daily Task / Reminder intent
+      else if (/^(remind me|add task|todo:|task:)/i.test(lower)) {
+        const cleanTitle = goal.replace(/^(remind me to|remind me|add task|todo:|task:)\s*/i, "").trim();
+        const created = await api.createTask({ title: cleanTitle || goal, priority: "medium" });
+        const msg = `Logged reminder, ${recognizedOperator ?? "sir"}: "${created.title}". View all tasks in the Daily Assistant Hub.`;
+        setSpeechText(msg);
+        setViaSource("via daily_tasks · saved");
+        voice.speak(msg);
+      }
+      // 3. Coding Assistant intent
+      else if (/\b(write|generate|debug|fix|refactor)\b.*\b(code|python|typescript|javascript|sql|function|api|script)\b/.test(lower)) {
+        const lang = lower.includes("typescript")
+          ? "typescript"
+          : lower.includes("sql")
+            ? "sql"
+            : lower.includes("javascript")
+              ? "javascript"
+              : "python";
+        const codeRes = await api.assistCoding({ prompt: goal, language: lang, task_type: "generate" });
+        setSpeechText(codeRes.response);
+        setViaSource(`via coding_assistant · ${lang} (${codeRes.syntax_check})`);
+        voice.speak(`Generated ${lang} solution.`);
+      }
+      // 4. Full Multi-Agent LangGraph Orchestrator
+      else {
+        const res = await api.orchestrate({
+          goal,
+          include_web_research: true,
+        });
+        setSpeechText(res.final_output);
+        setViaSource(`via ${res.selected_agents.join(" → ")} (${res.duration_ms} ms)`);
+        voice.speak(res.final_output);
+      }
+      setCommand("");
+      announce("J.A.R.V.I.S. directive completed.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to run orchestrator.");
+      setSpeechText(err instanceof Error ? err.message : "Orchestrator error.");
+      setViaSource("via system · error");
     } finally {
       setRunning(false);
     }
   };
 
-  const handleOrchestrate = async (e: React.FormEvent) => {
+  const handleAskJarvis = async (e: React.FormEvent) => {
     e.preventDefault();
-    await executeGoal(goal);
+    await dispatchCommand(command);
   };
 
-  const getModuleHref = (slug: string) => {
-    if (slug === "chat") return "/chat";
-    if (slug === "documents") return "/documents";
-    if (slug === "research") return "/research";
-    return `/modules/${slug}`;
-  };
-
-  const coreStatus = running ? "ORCHESTRATING" : result ? "VALIDATED" : "STANDBY";
+  const modelName = status?.ollama.default_chat_model ?? "llama3.2";
+  const ollamaOnline = Boolean(status?.ollama.online);
 
   return (
-    <>
-      <SpotlightCard as="section" className="jarvis-hero" aria-labelledby="hero-heading">
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.45rem", flexWrap: "wrap" }}>
-            <span className="pill pill-live">
-              <Sparkles size={13} aria-hidden="true" /> J.A.R.V.I.S. // Neural Command Interface
-            </span>
-            <span className="pill">LangGraph + Ollama + pgvector + Supabase</span>
-          </div>
-          <h1 id="hero-heading" style={{ margin: "0.25rem 0 0.5rem", fontSize: "2rem", letterSpacing: "-0.02em" }}>
-            OmniAI Command Center
-          </h1>
-          <p style={{ margin: 0, color: "var(--text-muted)", maxWidth: "64ch" }}>
-            One autonomous AI ecosystem. Issue any directive below—J.A.R.V.I.S. decomposes intent,
-            dispatches specialized agents, and returns a verified deliverable.
-          </p>
-
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.45rem", marginTop: "0.9rem" }}>
-            {QUICK_DIRECTIVES.map((directive) => (
-              <button
-                key={directive}
-                type="button"
-                className="btn"
-                style={{ minHeight: "34px", fontSize: "0.78rem", padding: "0.3rem 0.7rem" }}
-                onClick={() => setGoal(directive)}
-              >
-                <Zap size={13} aria-hidden="true" />
-                <span>{directive.slice(0, 42)}…</span>
-              </button>
-            ))}
-          </div>
-
-          <form
-            onSubmit={handleOrchestrate}
-            style={{ marginTop: "1rem", display: "flex", flexDirection: "column", gap: "0.85rem" }}
-          >
-            <div className="field">
-              <label htmlFor={goalInputId}>Autonomous Directive</label>
-              <textarea
-                id={goalInputId}
-                name="goal"
-                className="textarea"
-                value={goal}
-                onChange={(e) => setGoal(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    void executeGoal(goal);
-                  }
-                }}
-                required
-              />
-            </div>
-
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "1rem",
-                flexWrap: "wrap",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                <input
-                  id={webCheckId}
-                  type="checkbox"
-                  checked={includeWeb}
-                  onChange={(e) => setIncludeWeb(e.target.checked)}
-                />
-                <label htmlFor={webCheckId} style={{ fontSize: "0.9rem" }}>
-                  Allow Research Agent to query live web sources
-                </label>
-              </div>
-
-              <button type="submit" className="btn btn-primary" disabled={running}>
-                <Play size={16} aria-hidden="true" />
-                <span>{running ? "Orchestrating Agents..." : "Engage Multi-Agent Core"}</span>
-              </button>
-            </div>
-          </form>
-        </div>
-
-        <JarvisCore
-          active={running}
-          statusLabel={coreStatus}
-          agentCount={modules.length || 13}
-          onPulse={() => void executeGoal(goal)}
-        />
-
-        {error && (
-          <p role="alert" style={{ color: "var(--accent-rose)", marginTop: "0.5rem", gridColumn: "1 / -1" }}>
-            {error}
-          </p>
+    <main id="main-content" className="jarvis-viewport" tabIndex={-1}>
+      {/* Top-Left Compact Navigation Capsule */}
+      <nav className="jarvis-top-left-bar" aria-label="Primary Workspace Links">
+        <span className="jarvis-glass-chip" style={{ color: "#38bdf8", cursor: "default" }}>
+          <Sparkles size={14} aria-hidden="true" />
+          <span>OMNIAI // J.A.R.V.I.S.</span>
+        </span>
+        {recognizedOperator && (
+          <span className="jarvis-glass-chip" style={{ color: "#34d399", borderColor: "rgb(52 211 153 / 0.5)" }}>
+            <ScanFace size={13} aria-hidden="true" />
+            <span>ID: {recognizedOperator}</span>
+          </span>
         )}
-
-        {result && (
-          <div style={{ gridColumn: "1 / -1", display: "grid", gap: "1rem" }}>
-            <div className="card-elevated">
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: "0.5rem",
-                  marginBottom: "0.65rem",
-                }}
-              >
-                <strong style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
-                  <Bot size={16} aria-hidden="true" /> Execution Trace ({result.duration_ms} ms)
-                </strong>
-                <span className="pill pill-live">
-                  <CheckCircle2 size={13} aria-hidden="true" />{" "}
-                  {result.validated ? "Validated" : "Completed"}
-                </span>
-              </div>
-              <ol style={{ margin: 0, paddingInlineStart: "1.25rem", display: "grid", gap: "0.45rem" }}>
-                {result.trace.map((step, i) => (
-                  <li key={i} style={{ fontSize: "0.9rem" }}>
-                    <strong>{step.agent}</strong> ({step.role}): {step.summary}{" "}
-                    <span style={{ color: "var(--text-muted)" }}>[{step.duration_ms} ms]</span>
-                  </li>
-                ))}
-              </ol>
-            </div>
-
-            <div className="card-elevated">
-              <h2 style={{ marginTop: 0, fontSize: "1.05rem" }}>Final Deliverable</h2>
-              <pre className="prose-pre" style={{ fontSize: "0.92rem" }}>
-                {result.final_output}
-              </pre>
-            </div>
-          </div>
-        )}
-      </SpotlightCard>
-
-      <section aria-labelledby="modules-heading">
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "baseline",
-            flexWrap: "wrap",
-            gap: "0.5rem",
-            marginBottom: "0.85rem",
-          }}
+        <Link href="/daily" className="jarvis-glass-chip">
+          <Newspaper size={13} aria-hidden="true" />
+          <span>Daily & News</span>
+        </Link>
+        <Link href="/chat" className="jarvis-glass-chip">
+          <MessageSquare size={13} aria-hidden="true" />
+          <span>Chat</span>
+        </Link>
+        <Link href="/documents" className="jarvis-glass-chip">
+          <FileText size={13} aria-hidden="true" />
+          <span>Docs RAG</span>
+        </Link>
+        <Link href="/research" className="jarvis-glass-chip">
+          <Globe size={13} aria-hidden="true" />
+          <span>Research</span>
+        </Link>
+        <Link href="/modules/coding-agent" className="jarvis-glass-chip">
+          <Code2 size={13} aria-hidden="true" />
+          <span>Coding</span>
+        </Link>
+        <Link href="/admin" className="jarvis-glass-chip">
+          <ShieldCheck size={13} aria-hidden="true" />
+          <span>Admin</span>
+        </Link>
+        <button
+          type="button"
+          className="jarvis-glass-chip"
+          onClick={() => setMotionPaused((v) => !v)}
         >
-          <h2 id="modules-heading" style={{ margin: 0, fontSize: "1.35rem" }}>
-            Specialist Subsystems ({modules.length})
-          </h2>
-          <Link href="/admin" style={{ fontSize: "0.9rem", color: "var(--brand)", fontWeight: 600 }}>
-            Configure models & governance →
-          </Link>
+          {motionPaused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
+          <span>{motionPaused ? "Resume Motion" : "Pause Motion"}</span>
+        </button>
+      </nav>
+
+      {/* Full-Screen Neural Knowledge Graph */}
+      <JarvisGraph
+        nodes={nodes}
+        edges={edges}
+        enabledCategories={enabledCategories}
+        showLabels={eyes}
+        holoEnabled={holo}
+        focusMode={focus}
+        reflexEnabled={reflex}
+        motionPaused={motionPaused}
+        activePulse={running}
+        selectedNodeId={selectedNode?.id ?? null}
+        onSelectNode={handleSelectNode}
+        onOpenNode={handleOpenNode}
+      />
+
+      {/* Right-Hand J.A.R.V.I.S. HUD Column */}
+      <JarvisHudPanel
+        counts={categoryCounts}
+        enabledCategories={enabledCategories}
+        onToggleCategory={toggleCategory}
+        ollamaOnline={ollamaOnline}
+        modelName={modelName}
+        activeToolText={viaSource}
+        activePulse={running || voice.listening || voice.speaking}
+        eyes={eyes}
+        holo={holo}
+        focus={focus}
+        reflex={reflex}
+        onToggleEyes={() => setEyes((v) => !v)}
+        onToggleHolo={() => setHolo((v) => !v)}
+        onToggleFocus={() => setFocus((v) => !v)}
+        onToggleReflex={() => setReflex((v) => !v)}
+        onCoreClick={() => {
+          setReflex(true);
+          const diag = `J.A.R.V.I.S. core diagnostics: ${nodes.length} neural nodes, ${edges.length} synaptic links, ${ollamaOnline ? `Ollama (${modelName}) online` : "demo fallback active"}.`;
+          setSpeechText(diag);
+          setViaSource("via core_diagnostics · ready");
+          voice.speak(diag);
+        }}
+      />
+
+      {/* Bottom-Center Speech Bubble & Command Dock */}
+      <section className="jarvis-bottom-dock-wrap" aria-label="J.A.R.V.I.S. Command Dock">
+        <div className="jarvis-speech-card scroller" aria-live="polite">
+          <pre className="prose-pre">{speechText}</pre>
+          <div style={{ marginTop: "0.35rem", fontSize: "0.75rem", color: "#38bdf8", fontFamily: "ui-monospace, monospace" }}>
+            — {viaSource}
+            {selectedNode?.href && selectedNode.href !== "/" && (
+              <>
+                {" · "}
+                <Link href={selectedNode.href} style={{ textDecoration: "underline", color: "#34d399" }}>
+                  Open {selectedNode.label} →
+                </Link>
+              </>
+            )}
+          </div>
         </div>
 
-        <div className="grid-cards stagger-grid">
-          {modules.map((mod) => (
-            <SpotlightCard
-              key={mod.slug}
-              as="article"
-              style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: "0.85rem" }}
+        <form className="jarvis-command-dock" onSubmit={handleAskJarvis}>
+          <label htmlFor={inputId} className="visually-hidden">
+            Ask J.A.R.V.I.S.
+          </label>
+          <input
+            id={inputId}
+            type="text"
+            className="jarvis-command-input"
+            value={command}
+            onChange={(e) => setCommand(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void handleAskJarvis(e);
+              }
+            }}
+            placeholder='Ask J.A.R.V.I.S. — "fetch AI news", "write Python code...", or "remind me to..."'
+          />
+
+          <div className="jarvis-dock-actions">
+            <button
+              type="button"
+              className={`jarvis-dock-orb ${voice.listening ? "is-primary" : ""}`}
+              onClick={voice.toggleListening}
+              aria-label={voice.listening ? "Stop voice listening" : "Speak to J.A.R.V.I.S."}
+              title={voice.listening ? "Stop Listening" : "Voice Input (Mic)"}
             >
-              <div>
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: "0.4rem",
-                    marginBottom: "0.45rem",
-                  }}
-                >
-                  <span className="pill">Stage {mod.stage}</span>
-                  <span className={`pill ${mod.status === "live" ? "pill-live" : "pill-preview"}`}>
-                    {mod.status === "live" ? "Live" : "Interactive Preview"}
-                  </span>
-                </div>
-                <h3 style={{ margin: "0.25rem 0", fontSize: "1.05rem" }}>{mod.name}</h3>
-                <p style={{ margin: "0 0 0.6rem", fontSize: "0.88rem", color: "var(--text-muted)" }}>
-                  {mod.tagline}
-                </p>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
-                  {mod.technologies.slice(0, 3).map((tech) => (
-                    <span key={tech} className="pill" style={{ fontSize: "0.72rem" }}>
-                      {tech}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <Link href={getModuleHref(mod.slug)} className="btn">
-                <span>Open Workspace</span>
-                <ArrowRight size={15} aria-hidden="true" />
-              </Link>
-            </SpotlightCard>
-          ))}
-        </div>
+              {voice.listening ? <MicOff size={15} aria-hidden="true" /> : <Mic size={15} aria-hidden="true" />}
+            </button>
+            <button
+              type="button"
+              className="jarvis-dock-orb"
+              onClick={() => {
+                if (voice.speaking) voice.stopSpeaking();
+                voice.setVoiceReplyEnabled(!voice.voiceReplyEnabled);
+              }}
+              aria-label={voice.voiceReplyEnabled ? "Mute J.A.R.V.I.S. voice" : "Enable J.A.R.V.I.S. voice"}
+              title={voice.voiceReplyEnabled ? "Voice Reply On" : "Voice Reply Muted"}
+            >
+              {voice.voiceReplyEnabled ? <Volume2 size={15} aria-hidden="true" /> : <VolumeX size={15} aria-hidden="true" />}
+            </button>
+            <button
+              type="button"
+              className="jarvis-dock-orb"
+              onClick={() => faceDialogRef.current?.showModal()}
+              aria-label="Open Optical Face Recognition"
+              title="Face Recognition (Optical ID)"
+            >
+              <ScanFace size={15} aria-hidden="true" />
+            </button>
+            <Link href="/daily" className="jarvis-dock-orb" aria-label="Daily Hub and News" title="Daily Hub & News">
+              <Newspaper size={15} aria-hidden="true" />
+            </Link>
+            <Link href="/modules/coding-agent" className="jarvis-dock-orb" aria-label="Coding Assistant" title="Coding Assistant">
+              <Code2 size={15} aria-hidden="true" />
+            </Link>
+            <Link href="/modules/orchestrator" className="jarvis-dock-orb" aria-label="Multi-Agent Orchestrator" title="Multi-Agent Orchestrator">
+              <Bot size={15} aria-hidden="true" />
+            </Link>
+            <button
+              type="submit"
+              className="jarvis-dock-orb is-primary"
+              disabled={running}
+              aria-label="Send directive to J.A.R.V.I.S."
+              title="Send Directive"
+            >
+              <Send size={15} aria-hidden="true" />
+            </button>
+          </div>
+        </form>
       </section>
-    </>
+
+      {/* Native Optical Face Recognition Modal */}
+      <dialog
+        ref={faceDialogRef}
+        className="omni-dialog"
+        aria-labelledby={faceTitleId}
+        {...({ closedby: "any" } as Record<string, string>)}
+      >
+        <h1 id={faceTitleId} style={{ marginTop: 0, fontSize: "1.2rem" }}>
+          J.A.R.V.I.S. Optical Face Recognition
+        </h1>
+        <FaceVisionPanel
+          compact
+          onRecognized={(name) => {
+            setRecognizedOperator(name);
+            if (name) {
+              setSpeechText(`Optical identity confirmed: welcome back, ${name}.`);
+              setViaSource("via vision · face_recognition");
+            }
+          }}
+        />
+        <form method="dialog" style={{ display: "flex", justifyContent: "flex-end", marginTop: "1rem" }}>
+          <button type="submit" className="btn" autoFocus>
+            Close Scanner
+          </button>
+        </form>
+      </dialog>
+    </main>
   );
 }

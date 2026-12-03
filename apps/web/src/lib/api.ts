@@ -3,10 +3,14 @@ import type {
   AdminOverview,
   ChatMessageRecord,
   ChatResponse,
+  CodingAssistResponse,
   ConversationSummary,
+  DailyBriefingResponse,
+  DailyTaskRecord,
   DocumentQueryResponse,
   DocumentRecord,
   ModuleSpec,
+  NewsItem,
   OrchestrateResponse,
   PlatformStatus,
   ResearchReportRecord,
@@ -123,6 +127,36 @@ export const api = {
   updateModuleConfig: (slug: string, payload: { enabled?: boolean; default_model?: string }) =>
     apiFetch<ModuleSpec>(`/api/admin/modules/${slug}`, {
       method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  getNews: (topic = "artificial intelligence", limit = 6) =>
+    apiFetch<NewsItem[]>(`/api/daily/news?topic=${encodeURIComponent(topic)}&limit=${limit}`),
+  getBriefing: (topic = "artificial intelligence and technology") =>
+    apiFetch<DailyBriefingResponse>(`/api/daily/briefing?topic=${encodeURIComponent(topic)}`),
+  listTasks: () => apiFetch<DailyTaskRecord[]>("/api/daily/tasks"),
+  createTask: (payload: { title: string; priority?: "low" | "medium" | "high"; due_label?: string }) =>
+    apiFetch<DailyTaskRecord>("/api/daily/tasks", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateTask: (taskId: string, payload: { completed?: boolean; title?: string }) =>
+    apiFetch<DailyTaskRecord>(`/api/daily/tasks/${taskId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteTask: (taskId: string) =>
+    apiFetch<{ deleted: boolean }>(`/api/daily/tasks/${taskId}`, {
+      method: "DELETE",
+    }),
+  assistCoding: (payload: {
+    prompt: string;
+    language?: string;
+    task_type?: "generate" | "debug" | "refactor" | "test" | "explain";
+    code_context?: string;
+  }) =>
+    apiFetch<CodingAssistResponse>("/api/daily/code", {
+      method: "POST",
       body: JSON.stringify(payload),
     }),
 };

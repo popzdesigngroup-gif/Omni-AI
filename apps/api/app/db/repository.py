@@ -14,6 +14,7 @@ from app.core.config import get_settings
 from app.db.models import (
     ChatMessageRecord,
     ConversationSummary,
+    DailyTaskRecord,
     DocumentRecord,
     ModuleSpec,
     ResearchReportRecord,
@@ -150,6 +151,16 @@ class DatabaseRepository:
                     action TEXT NOT NULL,
                     resource TEXT NOT NULL,
                     details TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS daily_tasks (
+                    id TEXT PRIMARY KEY,
+                    workspace_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    priority TEXT NOT NULL DEFAULT 'medium',
+                    due_label TEXT,
+                    completed INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL
                 );
                 """
@@ -858,6 +869,135 @@ class DatabaseRepository:
             },
             "audit_logs": logs,
         }
+
+    # --- Daily Tasks ---
+
+    async def create_daily_task(
+        self,
+        workspace_id: str,
+        user_id: str,
+        title: str,
+        priority: str = "medium",
+        due_label: Optional[str] = None,
+    ) -> DailyTaskRecord:
+        task_id = str(uuid.uuid4())
+        now = _utc_now()
+        if self.is_postgres:
+            async with await psycopg.AsyncConnection.connect(self.database_url) as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        INSERT INTO public.daily_tasks (id, workspace_id, user_id, title, priority, due_label, completed)
+                        VALUES (%s, %s, %s, %s, %s, %s, false)
+                        """,
+                        (task_id, workspace_id, user_id, title, priority, due_label),
+                    )
+                await conn.commit()
+        else:
+            async with aiosqlite.connect(self._sqlite_path) as db:
+                await db.execute(
+                    """
+                    INSERT INTO daily_tasks (id, workspace_id, user_id, title, priority, due_label, completed, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+                    """,
+                    (task_id, workspace_id, user_id, title, priority, due_label, now),
+                )
+                await db.commit()
+        return DailyTaskRecord(
+            id=task_id,
+            title=title,
+            priority=priority,  # type: ignore[arg-type]
+            due_label=due_label,
+            completed=False,
+            created_at=now,
+        )
+
+    async def list_daily_tasks(self, workspace_id: str) -> list[DailyTaskRecord]:
+        if self.is_postgres:
+            async with await psycopg.AsyncConnection.connect(self.database_url, row_factory=dict_row) as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        SELECT id::text, title, priority, due_label, completed, created_at::text
+                        FROM public.daily_tasks
+                        WHERE workspace_id = %s
+                        ORDER BY completed ASC, created_at DESC
+                        """,
+                        (workspace_id,),
+                    )
+                    return [DailyTaskRecord(**r) for r in await cur.fetchall()]
+        async with aiosqlite.connect(self._sqlite_path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                """
+                SELECT id, title, priority, due_label, completed, created_at
+                FROM daily_tasks
+                WHERE workspace_id = ?
+                ORDER BY completed ASC, created_at DESC
+                """,
+                (workspace_id,),
+            ) as cursor:
+                rows = await cursor.fetchall()
+                return [
+                    DailyTaskRecord(
+                        id=r["id"],
+                        title=r["title"],
+                        priority=r["priority"],
+                        due_label=r["due_label"],
+                        completed=bool(r["completed"]),
+                        created_at=r["created_at"],
+                    )
+                    for r in rows
+                ]
+
+    async def update_daily_task(
+        self,
+        workspace_id: str,
+        task_id: str,
+        completed: Optional[bool] = None,
+        title: Optional[str] = None,
+    ) -> Optional[DailyTaskRecord]:
+        tasks = await self.list_daily_tasks(workspace_id)
+        target = next((t for t in tasks if t.id == task_id), None)
+        if not target:
+            return None
+        new_completed = target.completed if completed is None else completed
+        new_title = target.title if title is None else title
+        if self.is_postgres:
+            async with await psycopg.AsyncConnection.connect(self.database_url) as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        "UPDATE public.daily_tasks SET completed = %s, title = %s WHERE id = %s AND workspace_id = %s",
+                        (new_completed, new_title, task_id, workspace_id),
+                    )
+                await conn.commit()
+        else:
+            async with aiosqlite.connect(self._sqlite_path) as db:
+                await db.execute(
+                    "UPDATE daily_tasks SET completed = ?, title = ? WHERE id = ? AND workspace_id = ?",
+                    (1 if new_completed else 0, new_title, task_id, workspace_id),
+                )
+                await db.commit()
+        return target.model_copy(update={"completed": new_completed, "title": new_title})
+
+    async def delete_daily_task(self, workspace_id: str, task_id: str) -> bool:
+        if self.is_postgres:
+            async with await psycopg.AsyncConnection.connect(self.database_url) as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        "DELETE FROM public.daily_tasks WHERE id = %s AND workspace_id = %s",
+                        (task_id, workspace_id),
+                    )
+                    deleted = cur.rowcount > 0
+                await conn.commit()
+                return deleted
+        async with aiosqlite.connect(self._sqlite_path) as db:
+            cur = await db.execute(
+                "DELETE FROM daily_tasks WHERE id = ? AND workspace_id = ?",
+                (task_id, workspace_id),
+            )
+            await db.commit()
+            return cur.rowcount > 0
 
 
 _repo: Optional[DatabaseRepository] = None

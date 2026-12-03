@@ -35,8 +35,9 @@ def _deterministic_embedding(text: str, dim: int = EMBED_DIM) -> list[float]:
 class OllamaService:
     """Wrapper over the Ollama REST API with graceful health reporting and dev fallback."""
 
-    def __init__(self) -> None:
-        self.settings = get_settings()
+    @property
+    def settings(self):
+        return get_settings()
 
     @property
     def base_url(self) -> str:

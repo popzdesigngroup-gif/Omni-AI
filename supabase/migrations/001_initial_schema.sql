@@ -119,6 +119,18 @@ create table if not exists public.audit_logs (
   created_at timestamptz not null default now()
 );
 
+-- Daily Tasks & Reminders (Daily AI Assistant)
+create table if not exists public.daily_tasks (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid references public.workspaces(id) on delete cascade,
+  user_id uuid,
+  title text not null,
+  priority text not null default 'medium',
+  due_label text,
+  completed boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
 -- Seed default local workspace
 insert into public.workspaces (id, name, plan)
 values ('00000000-0000-0000-0000-000000000001', 'OmniAI Default Workspace', 'pro')

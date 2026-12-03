@@ -26,6 +26,7 @@ import {
   Headphones,
   Pause,
   Play,
+  Newspaper,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import type { PlatformStatus } from "@/lib/types";
@@ -33,6 +34,7 @@ import { AuthDialog } from "./AuthDialog";
 
 const CORE_NAV = [
   { href: "/", label: "Command Center", icon: LayoutDashboard, badge: "Hub" },
+  { href: "/daily", label: "Daily Assistant & News", icon: Newspaper, badge: "Daily" },
   { href: "/chat", label: "AI Chat Assistant", icon: MessageSquare, badge: "S1" },
   { href: "/documents", label: "Document Intelligence", icon: FileText, badge: "S2" },
   { href: "/research", label: "AI Research Agent", icon: Globe, badge: "S3" },
@@ -108,6 +110,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const cycleTheme = () => {
     setTheme((prev) => (prev === "system" ? "dark" : prev === "dark" ? "light" : "system"));
   };
+
+  if (pathname === "/") {
+    return (
+      <>
+        <a href="#main-content" className="skip-link visually-hidden">
+          Skip to main content
+        </a>
+        {children}
+      </>
+    );
+  }
 
   return (
     <div className="app-shell">

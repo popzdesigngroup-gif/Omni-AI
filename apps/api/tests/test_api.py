@@ -1,6 +1,5 @@
-"""Integration tests for OmniAI FastAPI backend (Stages 1-8)."""
+"""Integration tests for OmniAI FastAPI backend (Stages 1-8 + Daily Assistant)."""
 
-import os
 from pathlib import Path
 
 import pytest
@@ -19,6 +18,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("DEMO_FALLBACK", "true")
     monkeypatch.setenv("SUPABASE_SECRET_KEY", "")
     monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "")
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://127.0.0.1:1")
     get_settings.cache_clear()
     repo_mod._repo = None
 
@@ -101,7 +101,6 @@ def test_stage2_document_rag_and_study_artifacts(client: TestClient):
 
 
 def test_stage3_research_and_stage4_orchestrator(client: TestClient, monkeypatch: pytest.MonkeyPatch):
-    # Mock external web call so tests run deterministically offline
     from app.db.models import ResearchSource
     from app.services.research import research_service
 
@@ -209,3 +208,52 @@ def test_supabase_es256_jwks_auth_flow(tmp_path: Path, monkeypatch: pytest.Monke
 
     get_settings.cache_clear()
     repo_mod._repo = None
+
+
+def test_daily_news_tasks_and_coding_assistant(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    from app.db.models import NewsItem
+    from app.services.daily import daily_service
+
+    async def fake_news(topic: str = "technology", limit: int = 6):
+        return [
+            NewsItem(
+                title=f"AI Breakthrough in {topic}",
+                url="https://example.com/news/1",
+                source="Example Wire",
+                published_at="2026-12-03",
+                summary="Mocked headline",
+            )
+        ]
+
+    monkeypatch.setattr(daily_service, "fetch_news", fake_news)
+
+    news_res = client.get("/api/daily/news?topic=ai")
+    assert news_res.status_code == 200
+    assert len(news_res.json()) == 1
+
+    created = client.post(
+        "/api/daily/tasks",
+        json={"title": "Review Jarvis neural graph PR", "priority": "high", "due_label": "Today 5 PM"},
+    )
+    assert created.status_code == 200
+    task = created.json()
+    assert task["completed"] is False
+
+    patched = client.patch(f"/api/daily/tasks/{task['id']}", json={"completed": True})
+    assert patched.status_code == 200
+    assert patched.json()["completed"] is True
+
+    brief = client.get("/api/daily/briefing?topic=ai")
+    assert brief.status_code == 200
+    assert "briefing" in brief.json()
+
+    code_res = client.post(
+        "/api/daily/code",
+        json={"prompt": "Write a fibonacci function", "language": "python", "task_type": "generate"},
+    )
+    assert code_res.status_code == 200
+    assert code_res.json()["language"] == "python"
+
+    deleted = client.delete(f"/api/daily/tasks/{task['id']}")
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted"] is True
