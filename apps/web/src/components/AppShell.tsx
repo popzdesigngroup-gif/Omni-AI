@@ -2,65 +2,38 @@
 
 import React, { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
-  Bot,
   Cpu,
-  FileText,
-  Globe,
-  LayoutDashboard,
-  MessageSquare,
   Moon,
-  ShieldCheck,
   Sparkles,
   Sun,
   Monitor,
-  Code2,
-  BarChart3,
-  Image as ImageIcon,
-  Video,
-  Mic,
-  Share2,
-  CalendarClock,
-  TrendingUp,
-  Headphones,
   Pause,
   Play,
-  Newspaper,
+  Search,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import type { PlatformStatus } from "@/lib/types";
+import { filterOmniFeatures } from "@/lib/features";
 import { AuthDialog } from "./AuthDialog";
-
-const CORE_NAV = [
-  { href: "/", label: "Command Center", icon: LayoutDashboard, badge: "Hub" },
-  { href: "/daily", label: "Daily Assistant & News", icon: Newspaper, badge: "Daily" },
-  { href: "/chat", label: "AI Chat Assistant", icon: MessageSquare, badge: "S1" },
-  { href: "/documents", label: "Document Intelligence", icon: FileText, badge: "S2" },
-  { href: "/research", label: "AI Research Agent", icon: Globe, badge: "S3" },
-  { href: "/admin", label: "Admin & Governance", icon: ShieldCheck, badge: "S8" },
-];
-
-const SPECIALIST_NAV = [
-  { slug: "orchestrator", label: "Multi-Agent Orchestrator", icon: Bot, stage: "S4" },
-  { slug: "image-studio", label: "AI Image Studio", icon: ImageIcon, stage: "S5" },
-  { slug: "video-studio", label: "AI Video Studio", icon: Video, stage: "S5" },
-  { slug: "voice-assistant", label: "AI Voice Assistant", icon: Mic, stage: "S5" },
-  { slug: "coding-agent", label: "AI Coding Agent", icon: Code2, stage: "S6" },
-  { slug: "data-analyst", label: "AI Data Analyst", icon: BarChart3, stage: "S6" },
-  { slug: "social-media", label: "AI Social Media", icon: Share2, stage: "S7" },
-  { slug: "meeting-assistant", label: "AI Meeting Assistant", icon: CalendarClock, stage: "S7" },
-  { slug: "business-intelligence", label: "AI Business Intel", icon: TrendingUp, stage: "S7" },
-  { slug: "customer-support", label: "AI Customer Support", icon: Headphones, stage: "S7" },
-];
+import { SlashCommandMenu } from "./SlashCommandMenu";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const [status, setStatus] = useState<PlatformStatus | null>(null);
   const [theme, setTheme] = useState<"system" | "light" | "dark">("dark");
   const [motionPaused, setMotionPaused] = useState(false);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+
   const statusDialogRef = useRef<HTMLDialogElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const statusTitleId = useId();
+  const searchInputId = useId();
 
   useEffect(() => {
     api.getStatus().then(setStatus).catch(() => setStatus(null));
@@ -122,86 +95,113 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
   }
 
+  const showSlashMenu = searchOpen && searchQuery.startsWith("//");
+  const matches = filterOmniFeatures(searchQuery);
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!showSlashMenu) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveIndex((prev) => (matches.length ? (prev + 1) % matches.length : 0));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveIndex((prev) => (matches.length ? (prev - 1 + matches.length) % matches.length : 0));
+    } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+      const target = matches[activeIndex] ?? matches[0];
+      if (target) {
+        e.preventDefault();
+        setSearchOpen(false);
+        setSearchQuery("");
+        router.push(target.href);
+      }
+    } else if (e.key === "Escape") {
+      setSearchOpen(false);
+    }
+  };
+
   return (
     <div className="app-shell">
       <a href="#main-content" className="skip-link visually-hidden">
         Skip to main content
       </a>
 
-      <aside className="sidebar scroller" aria-label="Workspace sidebar">
-        <Link href="/" className="brand-mark">
-          <span className="brand-badge" aria-hidden="true">
-            <Sparkles size={18} />
-          </span>
-          <span>OmniAI</span>
-        </Link>
-
-        <nav aria-label="Primary">
-          <p className="nav-group-label">Core Platform</p>
-          <ul className="nav-list">
-            {CORE_NAV.map((item) => {
-              const Icon = item.icon;
-              const active = pathname === item.href;
-              return (
-                <li key={item.href}>
-                  <Link
-                    href={item.href}
-                    className="nav-link"
-                    aria-current={active ? "page" : undefined}
-                  >
-                    <span className="nav-link-inner">
-                      <Icon size={16} aria-hidden="true" />
-                      <span>{item.label}</span>
-                    </span>
-                    <span className="pill">{item.badge}</span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </nav>
-
-        <nav aria-label="Specialist Modules">
-          <p className="nav-group-label">Specialist Ecosystem</p>
-          <ul className="nav-list">
-            {SPECIALIST_NAV.map((item) => {
-              const Icon = item.icon;
-              const href = `/modules/${item.slug}`;
-              const active = pathname === href;
-              return (
-                <li key={item.slug}>
-                  <Link
-                    href={href}
-                    className="nav-link"
-                    aria-current={active ? "page" : undefined}
-                  >
-                    <span className="nav-link-inner">
-                      <Icon size={16} aria-hidden="true" />
-                      <span>{item.label}</span>
-                    </span>
-                    <span className="pill">{item.stage}</span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </nav>
-      </aside>
-
       <div className="main-column">
         <header className="topbar">
+          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}>
+            <Link href="/" className="brand-mark">
+              <span className="brand-badge" aria-hidden="true">
+                <Sparkles size={17} />
+              </span>
+              <span>OmniAI</span>
+            </Link>
+
+            {/* Topbar // Command Search Bar */}
+            <div className="slash-search-wrap">
+              <label htmlFor={searchInputId} className="visually-hidden">
+                Search or type // for OmniAI features
+              </label>
+              <Search size={15} aria-hidden="true" style={{ color: "var(--text-muted)", flexShrink: 0 }} />
+              <input
+                ref={searchInputRef}
+                id={searchInputId}
+                type="search"
+                className="slash-search-input"
+                value={searchQuery}
+                onFocus={() => setSearchOpen(true)}
+                onBlur={() => window.setTimeout(() => setSearchOpen(false), 120)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setSearchOpen(true);
+                  setActiveIndex(0);
+                }}
+                onKeyDown={handleSearchKeyDown}
+                placeholder='Type // to open any feature...'
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <button
+                type="button"
+                className="pill"
+                style={{ cursor: "pointer" }}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  setSearchQuery("//");
+                  setSearchOpen(true);
+                  setActiveIndex(0);
+                  searchInputRef.current?.focus();
+                }}
+                aria-label="Open // feature switcher"
+              >
+                //
+              </button>
+
+              {showSlashMenu && (
+                <SlashCommandMenu
+                  query={searchQuery}
+                  activeIndex={activeIndex}
+                  placement="below"
+                  onSelect={(item) => {
+                    setSearchQuery("");
+                    setSearchOpen(false);
+                    router.push(item.href);
+                  }}
+                />
+              )}
+            </div>
+          </div>
+
           <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
             <button
               type="button"
               className="btn"
               onClick={() => statusDialogRef.current?.showModal()}
-              aria-label="Inspect runtime and Ollama status"
+              aria-label="Inspect runtime and LLM status"
             >
               <Cpu size={16} aria-hidden="true" />
               <span>
                 {status?.ollama.online
-                  ? `Ollama Online (${status.ollama.default_chat_model})`
-                  : "Ollama Demo Fallback"}
+                  ? `${(status.ollama.active_provider ?? "llm").toUpperCase()} (${status.ollama.default_chat_model})`
+                  : "Demo Fallback"}
               </span>
               <span
                 className={`pill ${status?.ollama.online ? "pill-live" : "pill-preview"}`}
@@ -209,9 +209,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 {status?.database.pgvector_enabled ? "pgvector" : "sqlite-dev"}
               </span>
             </button>
-          </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
             <AuthDialog supabaseConfigured={Boolean(status?.auth.supabase_configured)} />
             <button
               type="button"
@@ -255,18 +252,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </h1>
         <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginBottom: "1.25rem" }}>
           <div className="card-elevated">
-            <strong>Ollama Inference:</strong>{" "}
-            {status?.ollama.online ? "Connected" : "Offline (Demo fallback active)"}
+            <strong>Primary LLM Runtime:</strong>{" "}
+            {status?.ollama.online
+              ? `Connected (${status.ollama.active_provider ?? "online"})`
+              : "Offline (Demo fallback active)"}
             <div style={{ fontSize: "0.85rem", color: "var(--text-muted)", marginTop: "0.25rem" }}>
-              Endpoint: <code>{status?.ollama.base_url ?? "http://localhost:11434"}</code>
+              Endpoint: <code>{status?.ollama.base_url ?? "http://localhost:3001/v1"}</code>
               <br />
-              Models: {status?.ollama.models.join(", ") || "llama3.2, nomic-embed-text"}
+              Active Model: <code>{status?.ollama.default_chat_model ?? "qwen3.8-27b"}</code>
             </div>
-            {status?.ollama.hint && (
-              <p style={{ fontSize: "0.85rem", marginBottom: 0 }}>
-                Setup: <code>{status.ollama.hint}</code>
-              </p>
-            )}
           </div>
           <div className="card-elevated">
             <strong>Vector & Relational Store:</strong>{" "}

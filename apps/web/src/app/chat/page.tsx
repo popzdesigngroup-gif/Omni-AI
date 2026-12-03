@@ -1,16 +1,21 @@
 "use client";
 
 import React, { useEffect, useId, useState } from "react";
+import { useRouter } from "next/navigation";
 import { MessageSquarePlus, Send } from "lucide-react";
 import { api } from "@/lib/api";
 import type { ChatMessageRecord, ConversationSummary } from "@/lib/types";
+import { filterOmniFeatures } from "@/lib/features";
 import { useAnnouncer } from "@/components/LiveAnnouncer";
+import { SlashCommandMenu } from "@/components/SlashCommandMenu";
 
 export default function ChatPage() {
+  const router = useRouter();
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeId, setActiveId] = useState<string | undefined>(undefined);
   const [messages, setMessages] = useState<ChatMessageRecord[]>([]);
   const [input, setInput] = useState("");
+  const [slashIndex, setSlashIndex] = useState(0);
   const [mode, setMode] = useState<"chat" | "rag" | "orchestrate">("chat");
   const [model, setModel] = useState("llama3.2");
   const [sending, setSending] = useState(false);
@@ -203,7 +208,19 @@ export default function ChatPage() {
             </p>
           )}
 
-          <form onSubmit={handleSend} style={{ display: "flex", gap: "0.6rem", alignItems: "flex-end" }}>
+          <form onSubmit={handleSend} style={{ position: "relative", display: "flex", gap: "0.6rem", alignItems: "flex-end" }}>
+            {input.startsWith("//") && (
+              <SlashCommandMenu
+                query={input}
+                activeIndex={slashIndex}
+                placement="above"
+                onSelect={(item) => {
+                  setInput("");
+                  router.push(item.href);
+                }}
+                onClose={() => setInput("")}
+              />
+            )}
             <div className="field" style={{ flex: 1 }}>
               <label htmlFor={promptInputId}>Message</label>
               <textarea
@@ -211,14 +228,43 @@ export default function ChatPage() {
                 className="textarea"
                 style={{ minHeight: "56px" }}
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  setSlashIndex(0);
+                }}
                 onKeyDown={(e) => {
+                  if (input.startsWith("//")) {
+                    const matches = filterOmniFeatures(input);
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setSlashIndex((prev) => (matches.length ? (prev + 1) % matches.length : 0));
+                      return;
+                    }
+                    if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setSlashIndex((prev) => (matches.length ? (prev - 1 + matches.length) % matches.length : 0));
+                      return;
+                    }
+                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      const target = matches[slashIndex] ?? matches[0];
+                      if (target) {
+                        e.preventDefault();
+                        setInput("");
+                        router.push(target.href);
+                        return;
+                      }
+                    }
+                    if (e.key === "Escape") {
+                      setInput("");
+                      return;
+                    }
+                  }
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     void handleSend(e);
                   }
                 }}
-                placeholder="Ask OmniAI anything... (Enter to send, Shift+Enter for newline)"
+                placeholder='Ask OmniAI anything or type // for all features... (Enter to send)'
                 required
               />
             </div>

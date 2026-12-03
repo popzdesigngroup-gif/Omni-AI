@@ -261,10 +261,10 @@ a {
   }
 }
 
-/* App Shell */
+/* App Shell (Full-width, sidebar removed — features accessible via // command palette) */
 .app-shell {
   display: grid;
-  grid-template-columns: 276px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   min-height: 100dvh;
 }
 
@@ -1010,7 +1010,7 @@ dialog.omni-dialog[open]::backdrop {
 
 .jarvis-graph-toolbar {
   position: absolute;
-  inset-block-start: 4.15rem;
+  inset-block-start: 1rem;
   inset-inline-start: 43%;
   transform: translateX(-50%);
   z-index: 34;
@@ -1436,4 +1436,293 @@ dialog.omni-dialog[open]::backdrop {
   .jarvis-graph-toolbar {
     inset-inline-start: 50%;
   }
+}
+
+
+/* // Slash-Command Feature Search & Dropdown Menu */
+.slash-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: min(320px, 72vw);
+  padding: 0.3rem 0.55rem 0.3rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.slash-search-wrap:focus-within {
+  border-color: var(--border-glow);
+  box-shadow: 0 0 0 3px rgb(56 189 248 / 0.16);
+}
+
+.slash-search-input {
+  flex: 1;
+  min-width: 140px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.88rem;
+  outline: none;
+}
+
+.slash-search-input::placeholder {
+  color: var(--text-muted);
+}
+
+.slash-menu {
+  position: absolute;
+  inset-inline-start: 0;
+  z-index: 60;
+  width: min(440px, 92vw);
+  max-height: 360px;
+  overflow-y: auto;
+  border-radius: 0.9rem;
+  border: 1px solid var(--border-glow);
+  background: var(--bg-surface);
+  backdrop-filter: blur(20px);
+  box-shadow:
+    0 20px 50px rgb(0 0 0 / 0.48),
+    0 0 28px rgb(56 189 248 / 0.18);
+  padding: 0.45rem;
+}
+
+.slash-menu.is-below {
+  inset-block-start: calc(100% + 0.5rem);
+}
+
+.slash-menu.is-above {
+  inset-block-end: calc(100% + 0.5rem);
+}
+
+.slash-menu-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.35rem 0.6rem 0.45rem;
+  font-size: 0.68rem;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+  border-block-end: 1px solid var(--border);
+  margin-bottom: 0.3rem;
+}
+
+.slash-menu-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.slash-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.48rem 0.65rem;
+  border-radius: 0.6rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.86rem;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.slash-menu-item:hover,
+.slash-menu-item.is-active {
+  background: var(--bg-elevated);
+  border-color: var(--border-glow);
+}
+
+
+/* =====================================================================
+   POPZ Centered J.A.R.V.I.S. Holographic Reactor (Home /)
+   ===================================================================== */
+
+.popz-viewport {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 42%, #071934 0%, #030711 54%, #010207 100%);
+}
+
+.popz-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: 11.5rem;
+  gap: 0.9rem;
+}
+
+.popz-holo-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgb(56 189 248 / 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(56 189 248 / 0.05) 1px, transparent 1px);
+  background-size: 46px 46px;
+  mask-image: radial-gradient(circle at 50% 45%, black 22%, transparent 72%);
+}
+
+.popz-telemetry-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  justify-content: center;
+  z-index: 2;
+}
+
+.popz-corner-switches {
+  position: absolute;
+  inset-block-start: 1rem;
+  inset-inline-end: 1.15rem;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  width: 170px;
+}
+
+.popz-core-wrap {
+  position: relative;
+  width: 310px;
+  height: 310px;
+  display: grid;
+  place-items: center;
+}
+
+@keyframes popz-sonar {
+  0% {
+    transform: scale(0.82);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.38);
+    opacity: 0;
+  }
+}
+
+.popz-sonar-ring {
+  position: absolute;
+  inset: 22px;
+  border-radius: 50%;
+  border: 1px solid rgb(56 189 248 / 0.45);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-hud-motion="paused"]) .popz-sonar-ring {
+    animation: popz-sonar 3.4s cubic-bezier(0.2, 0.7, 0.4, 1) infinite;
+  }
+  :root:not([data-hud-motion="paused"]) .popz-sonar-ring.is-delayed {
+    animation-delay: 1.7s;
+  }
+}
+
+.popz-reactor-btn {
+  position: relative;
+  width: 296px;
+  height: 296px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  background: radial-gradient(circle, rgb(56 189 248 / 0.16) 0%, transparent 70%);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: scale 220ms ease, filter 220ms ease;
+}
+
+.popz-reactor-btn:hover {
+  scale: 1.04;
+  filter: drop-shadow(0 0 32px rgb(56 189 248 / 0.5));
+}
+
+.popz-reactor-btn:active {
+  scale: 0.97;
+}
+
+.popz-svg {
+  width: 100%;
+  height: 100%;
+}
+
+.popz-spin-slow,
+.popz-spin-ccw,
+.popz-spin-fast {
+  transform-origin: 160px 160px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-hud-motion="paused"]) .popz-spin-slow {
+    animation: jarvis-spin-cw 28s linear infinite;
+  }
+  :root:not([data-hud-motion="paused"]) .popz-spin-ccw {
+    animation: jarvis-spin-ccw 14s linear infinite;
+  }
+  :root:not([data-hud-motion="paused"]) .popz-spin-fast {
+    animation: jarvis-spin-cw 9s linear infinite;
+  }
+  :root:not([data-hud-motion="paused"]) .popz-reactor-btn[data-active="true"] .popz-spin-fast {
+    animation-duration: 2.2s;
+  }
+}
+
+.popz-center-badge {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  pointer-events: none;
+}
+
+.popz-brand-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1.6rem;
+  font-weight: 800;
+  letter-spacing: 0.28em;
+  padding-inline-start: 0.28em;
+  color: #f0f9ff;
+  text-shadow:
+    0 0 18px rgb(56 189 248 / 0.85),
+    0 0 38px rgb(56 189 248 / 0.45);
+}
+
+.popz-sub-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.68rem;
+  letter-spacing: 0.2em;
+  padding-inline-start: 0.2em;
+  color: #7dd3fc;
+}
+
+.popz-controls-below {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  z-index: 2;
+}
+
+.popz-dock-center {
+  inset-inline-start: 50%;
+  width: min(760px, calc(100vw - 2rem));
 }
