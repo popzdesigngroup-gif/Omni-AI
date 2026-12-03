@@ -234,7 +234,8 @@ export default function CommandCenterPage() {
     await dispatchCommand(command);
   };
 
-  const modelName = status?.ollama.default_chat_model ?? "llama3.2";
+  const modelName = status?.ollama.default_chat_model ?? "qwen3.8-27b";
+  const providerLabel = status?.ollama.active_provider ?? "freellmapi";
   const ollamaOnline = Boolean(status?.ollama.online);
 
   return (
@@ -307,6 +308,7 @@ export default function CommandCenterPage() {
         enabledCategories={enabledCategories}
         onToggleCategory={toggleCategory}
         ollamaOnline={ollamaOnline}
+        providerLabel={providerLabel}
         modelName={modelName}
         activeToolText={viaSource}
         activePulse={running || voice.listening || voice.speaking}

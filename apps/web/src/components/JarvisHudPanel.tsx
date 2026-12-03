@@ -8,6 +8,7 @@ interface JarvisHudPanelProps {
   enabledCategories: Record<NodeCategory, boolean>;
   onToggleCategory: (cat: NodeCategory) => void;
   ollamaOnline: boolean;
+  providerLabel?: string;
   modelName: string;
   activeToolText: string;
   activePulse: boolean;
@@ -37,6 +38,7 @@ export function JarvisHudPanel({
   enabledCategories,
   onToggleCategory,
   ollamaOnline,
+  providerLabel = "OLLAMA",
   modelName,
   activeToolText,
   activePulse,
@@ -208,7 +210,7 @@ export function JarvisHudPanel({
             {ollamaOnline ? "ONLINE" : "DEMO"}
           </span>
           <span className="jarvis-model-pill">
-            ◆ {modelName.toUpperCase()} · OLLAMA
+            ◆ {modelName.toUpperCase()} · {providerLabel.toUpperCase()}
           </span>
         </div>
 

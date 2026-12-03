@@ -29,6 +29,7 @@ export interface PlatformStatus {
   };
   ollama: {
     online: boolean;
+    active_provider?: string;
     base_url: string;
     models: string[];
     default_chat_model: string;

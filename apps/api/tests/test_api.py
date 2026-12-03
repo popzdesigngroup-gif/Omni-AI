@@ -18,6 +18,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("DEMO_FALLBACK", "true")
     monkeypatch.setenv("SUPABASE_SECRET_KEY", "")
     monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "")
+    monkeypatch.setenv("FREELLMAPI_API_KEY", "")
     monkeypatch.setenv("OLLAMA_BASE_URL", "http://127.0.0.1:1")
     get_settings.cache_clear()
     repo_mod._repo = None

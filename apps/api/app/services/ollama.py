@@ -1,4 +1,4 @@
-"""Async Ollama client for local/open-source LLM chat and embeddings."""
+"""Unified async LLM & Embedding client supporting FreeLLMAPI (OpenAI-compatible) + Ollama + fallback."""
 
 from __future__ import annotations
 
@@ -21,7 +21,6 @@ def _deterministic_embedding(text: str, dim: int = EMBED_DIM) -> list[float]:
     if not tokens:
         vec[0] = 1.0
         return vec
-    # Combine unigrams and bigrams so semantic keyword overlap behaves sensibly in fallback mode
     features = list(tokens) + [f"{tokens[i]}_{tokens[i+1]}" for i in range(len(tokens) - 1)]
     for feat in features:
         digest = hashlib.sha256(feat.encode("utf-8")).digest()
@@ -33,7 +32,7 @@ def _deterministic_embedding(text: str, dim: int = EMBED_DIM) -> list[float]:
 
 
 class OllamaService:
-    """Wrapper over the Ollama REST API with graceful health reporting and dev fallback."""
+    """Unified LLM provider preferring FreeLLMAPI when configured, with Ollama & demo fallbacks."""
 
     @property
     def settings(self):
@@ -43,31 +42,96 @@ class OllamaService:
     def base_url(self) -> str:
         return self.settings.ollama_base_url.rstrip("/")
 
+    @property
+    def freellm_base_url(self) -> str:
+        return self.settings.freellmapi_base_url.rstrip("/")
+
+    @property
+    def freellm_enabled(self) -> bool:
+        return bool(self.settings.freellmapi_api_key) and self.settings.llm_provider in (
+            "auto",
+            "freellmapi",
+        )
+
+    async def _freellm_status(self) -> dict[str, Any]:
+        if not self.settings.freellmapi_api_key:
+            return {"online": False, "configured": False, "models": []}
+        try:
+            async with httpx.AsyncClient(timeout=2.5) as client:
+                resp = await client.get(
+                    f"{self.freellm_base_url}/models",
+                    headers={"Authorization": f"Bearer {self.settings.freellmapi_api_key}"},
+                )
+                resp.raise_for_status()
+                items = resp.json().get("data", [])
+                available = [
+                    m["id"]
+                    for m in items
+                    if m.get("id") and m.get("available", True)
+                ][:24]
+                return {
+                    "online": True,
+                    "configured": True,
+                    "base_url": self.freellm_base_url,
+                    "default_model": self.settings.freellmapi_model,
+                    "models": available,
+                }
+        except Exception as exc:
+            return {
+                "online": False,
+                "configured": True,
+                "base_url": self.freellm_base_url,
+                "default_model": self.settings.freellmapi_model,
+                "models": [self.settings.freellmapi_model, "auto", "fusion"],
+                "error": str(exc),
+            }
+
     async def status(self) -> dict[str, Any]:
-        """Check whether Ollama is reachable and list installed models."""
+        """Check FreeLLMAPI and Ollama reachability and list installed models."""
+        freellm = await self._freellm_status()
+        ollama_online = False
+        ollama_models: list[str] = []
+        ollama_error: str | None = None
+
         try:
             async with httpx.AsyncClient(timeout=2.5) as client:
                 resp = await client.get(f"{self.base_url}/api/tags")
                 resp.raise_for_status()
                 data = resp.json()
-                models = [m.get("name", "") for m in data.get("models", []) if m.get("name")]
-                return {
-                    "online": True,
-                    "base_url": self.base_url,
-                    "models": models,
-                    "default_chat_model": self.settings.ollama_chat_model,
-                    "default_embed_model": self.settings.ollama_embed_model,
-                }
+                ollama_models = [m.get("name", "") for m in data.get("models", []) if m.get("name")]
+                ollama_online = True
         except Exception as exc:
-            return {
-                "online": False,
-                "base_url": self.base_url,
-                "models": [self.settings.ollama_chat_model, self.settings.ollama_embed_model],
-                "default_chat_model": self.settings.ollama_chat_model,
-                "default_embed_model": self.settings.ollama_embed_model,
-                "error": str(exc),
-                "hint": "Run `ollama serve` and `ollama pull llama3.2` + `ollama pull nomic-embed-text`.",
-            }
+            ollama_error = str(exc)
+
+        combined_models = list(dict.fromkeys([*freellm.get("models", []), *ollama_models]))
+        primary_online = freellm.get("online", False) or ollama_online
+        active_provider = (
+            "freellmapi"
+            if freellm.get("online") and self.settings.llm_provider != "ollama"
+            else "ollama"
+            if ollama_online
+            else "demo-fallback"
+        )
+        default_chat = (
+            self.settings.freellmapi_model
+            if active_provider == "freellmapi"
+            else self.settings.ollama_chat_model
+        )
+
+        out: dict[str, Any] = {
+            "online": primary_online,
+            "active_provider": active_provider,
+            "base_url": freellm.get("base_url") if active_provider == "freellmapi" else self.base_url,
+            "models": combined_models or [default_chat, self.settings.ollama_embed_model],
+            "default_chat_model": default_chat,
+            "default_embed_model": self.settings.ollama_embed_model,
+            "freellmapi": freellm,
+            "ollama_online": ollama_online,
+        }
+        if not primary_online:
+            out["error"] = ollama_error or freellm.get("error", "No LLM runtime reachable.")
+            out["hint"] = "Start FreeLLMAPI on :3001 or run `ollama serve`."
+        return out
 
     async def chat(
         self,
@@ -76,6 +140,41 @@ class OllamaService:
         temperature: float = 0.3,
     ) -> tuple[str, str, str]:
         """Return (content, model_used, provider_status)."""
+        # 1. Try FreeLLMAPI (OpenAI-compatible) when configured and not explicitly pinned to ollama-only
+        if self.freellm_enabled:
+            chosen_fl_model = (
+                self.settings.freellmapi_model
+                if not model or model == self.settings.ollama_chat_model
+                else model
+            )
+            try:
+                async with httpx.AsyncClient(timeout=45.0) as client:
+                    resp = await client.post(
+                        f"{self.freellm_base_url}/chat/completions",
+                        headers={
+                            "Authorization": f"Bearer {self.settings.freellmapi_api_key}",
+                            "Content-Type": "application/json",
+                        },
+                        json={
+                            "model": chosen_fl_model,
+                            "messages": messages,
+                            "temperature": temperature,
+                            "stream": False,
+                        },
+                    )
+                    resp.raise_for_status()
+                    data = resp.json()
+                    choices = data.get("choices") or []
+                    if choices:
+                        content = (choices[0].get("message", {}).get("content") or "").strip()
+                        used_model = str(data.get("model") or chosen_fl_model)
+                        if content:
+                            return content, used_model, "freellmapi-live"
+            except Exception:
+                # Fall through to Ollama if FreeLLMAPI fails or model is local-only
+                pass
+
+        # 2. Try local Ollama
         chosen_model = model or self.settings.ollama_chat_model
         payload = {
             "model": chosen_model,
@@ -93,9 +192,9 @@ class OllamaService:
                     return content, chosen_model, "ollama-live"
         except Exception as exc:
             if not self.settings.demo_fallback:
-                raise RuntimeError(f"Ollama chat failed ({chosen_model}): {exc}") from exc
+                raise RuntimeError(f"LLM chat failed ({chosen_model}): {exc}") from exc
 
-        # Demo fallback when Ollama is not running locally yet
+        # 3. Deterministic demo fallback
         user_msg = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
         system_msg = next((m["content"] for m in messages if m["role"] == "system"), "")
         fallback_reply = self._build_demo_reply(user_msg, system_msg, chosen_model)
@@ -113,7 +212,6 @@ class OllamaService:
                 resp.raise_for_status()
                 vec = resp.json().get("embedding")
                 if isinstance(vec, list) and len(vec) > 0:
-                    # Pad or truncate to 768 dims to match pgvector(768) column
                     if len(vec) < EMBED_DIM:
                         vec = vec + [0.0] * (EMBED_DIM - len(vec))
                     elif len(vec) > EMBED_DIM:
@@ -131,15 +229,14 @@ class OllamaService:
         if "context" in system_msg.lower() or "document" in system_msg.lower():
             role_hint = (
                 "\n\n*Document context was retrieved and attached to this prompt. "
-                "Start Ollama to synthesize full natural-language answers from the citations.*"
+                "Start FreeLLMAPI or Ollama to synthesize full natural-language answers from the citations.*"
             )
         return (
-            f"**[Ollama Offline — Local Demo Preview (`{model}`)]**\n\n"
+            f"**[LLM Offline — Local Demo Preview (`{model}`)]**\n\n"
             f"Received prompt: _{snippet}_\n\n"
-            "To switch from demo preview to live local inference:\n"
-            "1. Install & start Ollama: `ollama serve`\n"
-            f"2. Pull models: `ollama pull {model}` and `ollama pull {self.settings.ollama_embed_model}`"
-            f"{role_hint}"
+            "To switch from demo preview to live inference:\n"
+            "1. Start FreeLLMAPI (`http://localhost:3001/v1`) or Ollama (`ollama serve`)\n"
+            f"2. Ensure model `{model}` is available.{role_hint}"
         )
 
 
