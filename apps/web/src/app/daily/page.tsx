@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import type { CodingAssistResponse, DailyBriefingResponse, DailyTaskRecord, NewsItem } from "@/lib/types";
 import { useAnnouncer } from "@/components/LiveAnnouncer";
 import { SpotlightCard } from "@/components/SpotlightCard";
+import { ScreenMonitorPanel } from "@/components/ScreenMonitorPanel";
 
 const NEWS_TOPICS = ["artificial intelligence", "software engineering", "world technology", "india startups"];
 
@@ -309,6 +310,13 @@ export default function DailyHubPage() {
             </pre>
           </div>
         )}
+      </SpotlightCard>
+
+      <SpotlightCard as="section" aria-labelledby="screen-monitor-heading">
+        <h2 id="screen-monitor-heading" style={{ marginTop: 0, fontSize: "1.15rem" }}>
+          Live Screen Monitor
+        </h2>
+        <ScreenMonitorPanel />
       </SpotlightCard>
     </>
   );

@@ -140,39 +140,41 @@ class OllamaService:
         temperature: float = 0.3,
     ) -> tuple[str, str, str]:
         """Return (content, model_used, provider_status)."""
-        # 1. Try FreeLLMAPI (OpenAI-compatible) when configured and not explicitly pinned to ollama-only
+        # 1. Try FreeLLMAPI (OpenAI-compatible) when configured
         if self.freellm_enabled:
             chosen_fl_model = (
                 self.settings.freellmapi_model
                 if not model or model == self.settings.ollama_chat_model
                 else model
             )
-            try:
-                async with httpx.AsyncClient(timeout=45.0) as client:
-                    resp = await client.post(
-                        f"{self.freellm_base_url}/chat/completions",
-                        headers={
-                            "Authorization": f"Bearer {self.settings.freellmapi_api_key}",
-                            "Content-Type": "application/json",
-                        },
-                        json={
-                            "model": chosen_fl_model,
-                            "messages": messages,
-                            "temperature": temperature,
-                            "stream": False,
-                        },
-                    )
-                    resp.raise_for_status()
-                    data = resp.json()
-                    choices = data.get("choices") or []
-                    if choices:
-                        content = (choices[0].get("message", {}).get("content") or "").strip()
-                        used_model = str(data.get("model") or chosen_fl_model)
-                        if content:
-                            return content, used_model, "freellmapi-live"
-            except Exception:
-                # Fall through to Ollama if FreeLLMAPI fails or model is local-only
-                pass
+            candidates = list(dict.fromkeys([chosen_fl_model, "auto"]))
+            for candidate in candidates:
+                try:
+                    async with httpx.AsyncClient(timeout=25.0) as client:
+                        resp = await client.post(
+                            f"{self.freellm_base_url}/chat/completions",
+                            headers={
+                                "Authorization": f"Bearer {self.settings.freellmapi_api_key}",
+                                "Content-Type": "application/json",
+                            },
+                            json={
+                                "model": candidate,
+                                "messages": messages,
+                                "temperature": temperature,
+                                "stream": False,
+                            },
+                        )
+                        resp.raise_for_status()
+                        data = resp.json()
+                        choices = data.get("choices") or []
+                        if choices:
+                            msg_obj = choices[0].get("message", {})
+                            content = (msg_obj.get("content") or msg_obj.get("reasoning") or "").strip()
+                            used_model = str(data.get("model") or candidate)
+                            if content:
+                                return content, used_model, "freellmapi-live"
+                except Exception:
+                    continue
 
         # 2. Try local Ollama
         chosen_model = model or self.settings.ollama_chat_model

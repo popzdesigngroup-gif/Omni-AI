@@ -192,5 +192,87 @@ class DailyAssistantService:
             "provider_status": provider_status,
         }
 
+    async def analyze_screen(
+        self,
+        user_id: str,
+        image_data_url: str,
+        question: str,
+        model: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Analyze a captured screen frame via multimodal vision model with clean fallback."""
+        settings = ollama_service.settings
+        vision_model = model or "nemotron-3.5-super-vl"
+        analysis = ""
+        provider_status = "demo-fallback"
+        used_model = vision_model
+
+        if ollama_service.freellm_enabled:
+            for candidate in [vision_model, "auto"]:
+                try:
+                    async with httpx.AsyncClient(timeout=30.0) as client:
+                        resp = await client.post(
+                            f"{ollama_service.freellm_base_url}/chat/completions",
+                            headers={
+                                "Authorization": f"Bearer {settings.freellmapi_api_key}",
+                                "Content-Type": "application/json",
+                            },
+                            json={
+                                "model": candidate,
+                                "messages": [
+                                    {
+                                        "role": "system",
+                                        "content": (
+                                            "You are J.A.R.V.I.S. Screen Monitor. Inspect the captured screen "
+                                            "image and respond concisely with what is visible, any detected errors, "
+                                            "and recommended next steps."
+                                        ),
+                                    },
+                                    {
+                                        "role": "user",
+                                        "content": [
+                                            {"type": "text", "text": question},
+                                            {"type": "image_url", "image_url": {"url": image_data_url}},
+                                        ],
+                                    },
+                                ],
+                                "temperature": 0.2,
+                            },
+                        )
+                        resp.raise_for_status()
+                        data = resp.json()
+                        choices = data.get("choices") or []
+                        if choices:
+                            msg = choices[0].get("message", {})
+                            content = (msg.get("content") or msg.get("reasoning") or "").strip()
+                            if content:
+                                analysis = content
+                                used_model = str(data.get("model") or candidate)
+                                provider_status = "freellmapi-vision"
+                                break
+                except Exception:
+                    continue
+
+        if not analysis:
+            analysis = (
+                f"**[Screen Monitor Frame Captured — {len(image_data_url)} bytes]**\n\n"
+                f"Prompt: _{question}_\n\n"
+                "Screen snapshot was received by J.A.R.V.I.S., but the active upstream vision model "
+                "did not return image analysis in this environment. Switch to a vision-enabled model "
+                "(such as `nemotron-3.5-super-vl` or `llava` in Ollama) for pixel-level inspection."
+            )
+
+        repo = get_repository()
+        await repo.log_audit(
+            user_id=user_id,
+            action="daily.screen.analyze",
+            resource=used_model,
+            details={"provider_status": provider_status, "payload_chars": len(image_data_url)},
+        )
+        return {
+            "analysis": analysis,
+            "model_used": used_model,
+            "provider_status": provider_status,
+        }
+
 
 daily_service = DailyAssistantService()

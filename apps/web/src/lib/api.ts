@@ -14,6 +14,7 @@ import type {
   OrchestrateResponse,
   PlatformStatus,
   ResearchReportRecord,
+  ScreenAnalyzeResponse,
   StudyArtifactResponse,
 } from "./types";
 
@@ -156,6 +157,11 @@ export const api = {
     code_context?: string;
   }) =>
     apiFetch<CodingAssistResponse>("/api/daily/code", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  analyzeScreen: (payload: { image_data_url: string; question?: string; model?: string }) =>
+    apiFetch<ScreenAnalyzeResponse>("/api/daily/screen", {
       method: "POST",
       body: JSON.stringify(payload),
     }),

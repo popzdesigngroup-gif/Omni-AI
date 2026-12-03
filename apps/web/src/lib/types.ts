@@ -201,3 +201,10 @@ export interface CodingAssistResponse {
   model_used: string;
   provider_status: string;
 }
+
+
+export interface ScreenAnalyzeResponse {
+  analysis: string;
+  model_used: string;
+  provider_status: string;
+}

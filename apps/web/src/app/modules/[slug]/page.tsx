@@ -7,6 +7,7 @@ import type { ModuleSpec } from "@/lib/types";
 import { useAnnouncer } from "@/components/LiveAnnouncer";
 import { useJarvisVoice } from "@/hooks/useJarvisVoice";
 import { FaceVisionPanel } from "@/components/FaceVisionModal";
+import { ScreenMonitorPanel } from "@/components/ScreenMonitorPanel";
 
 export default function ModuleWorkspacePage({
   params,
@@ -122,12 +123,20 @@ export default function ModuleWorkspacePage({
       </section>
 
       {slug === "voice-assistant" && (
-        <section className="card" aria-labelledby="face-vision-heading">
-          <h2 id="face-vision-heading" style={{ marginTop: 0, fontSize: "1.15rem" }}>
-            Optical Face Recognition & Operator Identity
-          </h2>
-          <FaceVisionPanel onRecognized={setRecognizedUser} />
-        </section>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: "1rem" }}>
+          <section className="card" aria-labelledby="face-vision-heading">
+            <h2 id="face-vision-heading" style={{ marginTop: 0, fontSize: "1.15rem" }}>
+              Optical Face Recognition & Operator Identity
+            </h2>
+            <FaceVisionPanel onRecognized={setRecognizedUser} />
+          </section>
+          <section className="card" aria-labelledby="screen-vision-heading">
+            <h2 id="screen-vision-heading" style={{ marginTop: 0, fontSize: "1.15rem" }}>
+              Live Screen Monitor
+            </h2>
+            <ScreenMonitorPanel />
+          </section>
+        </div>
       )}
 
       <section className="card" aria-labelledby="invoke-heading">

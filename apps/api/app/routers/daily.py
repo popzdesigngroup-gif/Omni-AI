@@ -9,6 +9,7 @@ from app.db.models import (
     DailyTaskRecord,
     DailyTaskUpdate,
     NewsItem,
+    ScreenAnalyzeRequest,
 )
 from app.db.repository import get_repository
 from app.services.daily import daily_service
@@ -99,5 +100,18 @@ async def coding_assistant(
         language=payload.language,
         task_type=payload.task_type,
         code_context=payload.code_context,
+        model=payload.model,
+    )
+
+
+@router.post("/screen")
+async def analyze_screen(
+    payload: ScreenAnalyzeRequest,
+    user: AuthContext = Depends(get_current_user),
+):
+    return await daily_service.analyze_screen(
+        user_id=user.user_id,
+        image_data_url=payload.image_data_url,
+        question=payload.question,
         model=payload.model,
     )

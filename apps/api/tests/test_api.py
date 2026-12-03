@@ -255,6 +255,16 @@ def test_daily_news_tasks_and_coding_assistant(client: TestClient, monkeypatch: 
     assert code_res.status_code == 200
     assert code_res.json()["language"] == "python"
 
+    screen_res = client.post(
+        "/api/daily/screen",
+        json={
+            "image_data_url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA==",
+            "question": "What is on screen?",
+        },
+    )
+    assert screen_res.status_code == 200
+    assert "analysis" in screen_res.json()
+
     deleted = client.delete(f"/api/daily/tasks/{task['id']}")
     assert deleted.status_code == 200
     assert deleted.json()["deleted"] is True

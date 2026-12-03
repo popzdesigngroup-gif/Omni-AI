@@ -11,6 +11,7 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  Monitor,
   Newspaper,
   Pause,
   Play,
@@ -33,6 +34,7 @@ import type {
 import { JarvisGraph } from "@/components/JarvisGraph";
 import { JarvisHudPanel } from "@/components/JarvisHudPanel";
 import { FaceVisionPanel } from "@/components/FaceVisionModal";
+import { ScreenMonitorPanel } from "@/components/ScreenMonitorPanel";
 import { useAnnouncer } from "@/components/LiveAnnouncer";
 import { useJarvisVoice } from "@/hooks/useJarvisVoice";
 
@@ -52,6 +54,8 @@ export default function CommandCenterPage() {
   const inputId = useId();
   const faceDialogRef = useRef<HTMLDialogElement>(null);
   const faceTitleId = useId();
+  const screenDialogRef = useRef<HTMLDialogElement>(null);
+  const screenTitleId = useId();
 
   const [status, setStatus] = useState<PlatformStatus | null>(null);
   const [modules, setModules] = useState<ModuleSpec[]>([]);
@@ -107,25 +111,30 @@ export default function CommandCenterPage() {
 
   // Progressive fallback for <dialog closedby="any">
   useEffect(() => {
-    const dialog = faceDialogRef.current;
-    if (!dialog || "closedBy" in HTMLDialogElement.prototype) return;
-    let pressedOutside = false;
-    const isOutside = (e: PointerEvent) => {
-      const r = dialog.getBoundingClientRect();
-      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-    };
-    const onDown = (e: PointerEvent) => {
-      pressedOutside = isOutside(e);
-    };
-    const onUp = (e: PointerEvent) => {
-      if (pressedOutside && isOutside(e)) dialog.close();
-    };
-    dialog.addEventListener("pointerdown", onDown);
-    dialog.addEventListener("pointerup", onUp);
-    return () => {
-      dialog.removeEventListener("pointerdown", onDown);
-      dialog.removeEventListener("pointerup", onUp);
-    };
+    const dialogs = [faceDialogRef.current, screenDialogRef.current].filter(
+      (d): d is HTMLDialogElement => Boolean(d)
+    );
+    if (dialogs.length === 0 || "closedBy" in HTMLDialogElement.prototype) return;
+    const cleanups = dialogs.map((dialog) => {
+      let pressedOutside = false;
+      const isOutside = (e: PointerEvent) => {
+        const r = dialog.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      const onDown = (e: PointerEvent) => {
+        pressedOutside = isOutside(e);
+      };
+      const onUp = (e: PointerEvent) => {
+        if (pressedOutside && isOutside(e)) dialog.close();
+      };
+      dialog.addEventListener("pointerdown", onDown);
+      dialog.addEventListener("pointerup", onUp);
+      return () => {
+        dialog.removeEventListener("pointerdown", onDown);
+        dialog.removeEventListener("pointerup", onUp);
+      };
+    });
+    return () => cleanups.forEach((fn) => fn());
   }, []);
 
   const { nodes, edges } = useMemo(
@@ -396,6 +405,15 @@ export default function CommandCenterPage() {
             >
               <ScanFace size={15} aria-hidden="true" />
             </button>
+            <button
+              type="button"
+              className="jarvis-dock-orb"
+              onClick={() => screenDialogRef.current?.showModal()}
+              aria-label="Open Screen Monitor"
+              title="Screen Monitor (Live Capture)"
+            >
+              <Monitor size={15} aria-hidden="true" />
+            </button>
             <Link href="/daily" className="jarvis-dock-orb" aria-label="Daily Hub and News" title="Daily Hub & News">
               <Newspaper size={15} aria-hidden="true" />
             </Link>
@@ -441,6 +459,31 @@ export default function CommandCenterPage() {
         <form method="dialog" style={{ display: "flex", justifyContent: "flex-end", marginTop: "1rem" }}>
           <button type="submit" className="btn" autoFocus>
             Close Scanner
+          </button>
+        </form>
+      </dialog>
+
+      {/* Native Screen Monitor Modal */}
+      <dialog
+        ref={screenDialogRef}
+        className="omni-dialog"
+        aria-labelledby={screenTitleId}
+        {...({ closedby: "any" } as Record<string, string>)}
+      >
+        <h1 id={screenTitleId} style={{ marginTop: 0, fontSize: "1.2rem" }}>
+          J.A.R.V.I.S. Live Screen Monitor
+        </h1>
+        <ScreenMonitorPanel
+          compact
+          onAnalysis={(text, usedModel) => {
+            setSpeechText(text);
+            setViaSource(`via screen_monitor · ${usedModel}`);
+            voice.speak(text);
+          }}
+        />
+        <form method="dialog" style={{ display: "flex", justifyContent: "flex-end", marginTop: "1rem" }}>
+          <button type="submit" className="btn" autoFocus>
+            Close Monitor
           </button>
         </form>
       </dialog>

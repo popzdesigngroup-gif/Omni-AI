@@ -175,3 +175,13 @@ class CodingAssistRequest(BaseModel):
     task_type: Literal["generate", "debug", "refactor", "test", "explain"] = "generate"
     code_context: Optional[str] = None
     model: Optional[str] = None
+
+
+class ScreenAnalyzeRequest(BaseModel):
+    image_data_url: str = Field(..., min_length=32)
+    question: str = Field(
+        default="Analyze what is visible on this screen, summarize key content, and call out any errors or recommended next actions.",
+        min_length=2,
+        max_length=4000,
+    )
+    model: Optional[str] = None
