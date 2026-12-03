@@ -2,13 +2,21 @@
 
 import React, { useEffect, useId, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Bot, CheckCircle2, Play, Sparkles } from "lucide-react";
+import { ArrowRight, Bot, CheckCircle2, Play, Sparkles, Zap } from "lucide-react";
 import { api } from "@/lib/api";
 import type { ModuleSpec, OrchestrateResponse } from "@/lib/types";
 import { useAnnouncer } from "@/components/LiveAnnouncer";
+import { JarvisCore } from "@/components/JarvisCore";
+import { SpotlightCard } from "@/components/SpotlightCard";
 
 const SAMPLE_GOAL =
   "Research electric vehicle charging trends in Tamil Nadu, analyze the market and create a presentation outline with chart recommendations.";
+
+const QUICK_DIRECTIVES = [
+  "Research EV charging trends in Tamil Nadu and summarize key opportunities",
+  "Design a production FastAPI + pgvector RAG pipeline with unit tests",
+  "Generate a 5-day multi-channel launch plan for OmniAI",
+];
 
 export default function CommandCenterPage() {
   const [modules, setModules] = useState<ModuleSpec[]>([]);
@@ -26,23 +34,27 @@ export default function CommandCenterPage() {
     api.listModules().then(setModules).catch(() => setModules([]));
   }, []);
 
-  const handleOrchestrate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!goal.trim()) return;
+  const executeGoal = async (targetGoal: string) => {
+    if (!targetGoal.trim() || running) return;
     setRunning(true);
     setError(null);
     try {
       const res = await api.orchestrate({
-        goal: goal.trim(),
+        goal: targetGoal.trim(),
         include_web_research: includeWeb,
       });
       setResult(res);
-      announce(`Multi-agent workflow completed in ${res.duration_ms} milliseconds.`);
+      announce(`J.A.R.V.I.S. multi-agent workflow completed in ${res.duration_ms} milliseconds.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to run orchestrator.");
     } finally {
       setRunning(false);
     }
+  };
+
+  const handleOrchestrate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeGoal(goal);
   };
 
   const getModuleHref = (slug: string) => {
@@ -52,81 +64,107 @@ export default function CommandCenterPage() {
     return `/modules/${slug}`;
   };
 
+  const coreStatus = running ? "ORCHESTRATING" : result ? "VALIDATED" : "STANDBY";
+
   return (
     <>
-      <section className="card" aria-labelledby="hero-heading">
-        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.4rem" }}>
-          <span className="pill pill-live">
-            <Sparkles size={13} aria-hidden="true" /> Flagship Multi-Agent Ecosystem
-          </span>
-          <span className="pill">LangGraph + Ollama + pgvector + Supabase</span>
-        </div>
-        <h1 id="hero-heading" style={{ margin: "0.25rem 0 0.5rem", fontSize: "1.85rem" }}>
-          OmniAI Command Center
-        </h1>
-        <p style={{ margin: 0, color: "var(--text-muted)", maxWidth: "68ch" }}>
-          One platform. Multiple AI specialists. Describe any digital task below and let the central
-          LangGraph orchestrator plan, delegate to specialist agents, and validate the deliverable.
-        </p>
+      <SpotlightCard as="section" className="jarvis-hero" aria-labelledby="hero-heading">
+        <div>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.45rem", flexWrap: "wrap" }}>
+            <span className="pill pill-live">
+              <Sparkles size={13} aria-hidden="true" /> J.A.R.V.I.S. // Neural Command Interface
+            </span>
+            <span className="pill">LangGraph + Ollama + pgvector + Supabase</span>
+          </div>
+          <h1 id="hero-heading" style={{ margin: "0.25rem 0 0.5rem", fontSize: "2rem", letterSpacing: "-0.02em" }}>
+            OmniAI Command Center
+          </h1>
+          <p style={{ margin: 0, color: "var(--text-muted)", maxWidth: "64ch" }}>
+            One autonomous AI ecosystem. Issue any directive below—J.A.R.V.I.S. decomposes intent,
+            dispatches specialized agents, and returns a verified deliverable.
+          </p>
 
-        <form
-          onSubmit={handleOrchestrate}
-          style={{ marginTop: "1.25rem", display: "flex", flexDirection: "column", gap: "0.85rem" }}
-        >
-          <div className="field">
-            <label htmlFor={goalInputId}>Autonomous Workflow Goal</label>
-            <textarea
-              id={goalInputId}
-              name="goal"
-              className="textarea"
-              value={goal}
-              onChange={(e) => setGoal(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void handleOrchestrate(e);
-                }
-              }}
-              required
-            />
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.45rem", marginTop: "0.9rem" }}>
+            {QUICK_DIRECTIVES.map((directive) => (
+              <button
+                key={directive}
+                type="button"
+                className="btn"
+                style={{ minHeight: "34px", fontSize: "0.78rem", padding: "0.3rem 0.7rem" }}
+                onClick={() => setGoal(directive)}
+              >
+                <Zap size={13} aria-hidden="true" />
+                <span>{directive.slice(0, 42)}…</span>
+              </button>
+            ))}
           </div>
 
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "1rem",
-              flexWrap: "wrap",
-            }}
+          <form
+            onSubmit={handleOrchestrate}
+            style={{ marginTop: "1rem", display: "flex", flexDirection: "column", gap: "0.85rem" }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-              <input
-                id={webCheckId}
-                type="checkbox"
-                checked={includeWeb}
-                onChange={(e) => setIncludeWeb(e.target.checked)}
+            <div className="field">
+              <label htmlFor={goalInputId}>Autonomous Directive</label>
+              <textarea
+                id={goalInputId}
+                name="goal"
+                className="textarea"
+                value={goal}
+                onChange={(e) => setGoal(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void executeGoal(goal);
+                  }
+                }}
+                required
               />
-              <label htmlFor={webCheckId} style={{ fontSize: "0.9rem" }}>
-                Allow Research Agent to query live web sources
-              </label>
             </div>
 
-            <button type="submit" className="btn btn-primary" disabled={running}>
-              <Play size={16} aria-hidden="true" />
-              <span>{running ? "Orchestrating Agents..." : "Run Multi-Agent Workflow"}</span>
-            </button>
-          </div>
-        </form>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "1rem",
+                flexWrap: "wrap",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                <input
+                  id={webCheckId}
+                  type="checkbox"
+                  checked={includeWeb}
+                  onChange={(e) => setIncludeWeb(e.target.checked)}
+                />
+                <label htmlFor={webCheckId} style={{ fontSize: "0.9rem" }}>
+                  Allow Research Agent to query live web sources
+                </label>
+              </div>
+
+              <button type="submit" className="btn btn-primary" disabled={running}>
+                <Play size={16} aria-hidden="true" />
+                <span>{running ? "Orchestrating Agents..." : "Engage Multi-Agent Core"}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <JarvisCore
+          active={running}
+          statusLabel={coreStatus}
+          agentCount={modules.length || 13}
+          onPulse={() => void executeGoal(goal)}
+        />
 
         {error && (
-          <p role="alert" style={{ color: "var(--accent-rose)", marginTop: "0.75rem" }}>
+          <p role="alert" style={{ color: "var(--accent-rose)", marginTop: "0.5rem", gridColumn: "1 / -1" }}>
             {error}
           </p>
         )}
 
         {result && (
-          <div style={{ marginTop: "1.25rem", display: "grid", gap: "1rem" }}>
+          <div style={{ gridColumn: "1 / -1", display: "grid", gap: "1rem" }}>
             <div className="card-elevated">
               <div
                 style={{
@@ -164,7 +202,7 @@ export default function CommandCenterPage() {
             </div>
           </div>
         )}
-      </section>
+      </SpotlightCard>
 
       <section aria-labelledby="modules-heading">
         <div
@@ -178,18 +216,18 @@ export default function CommandCenterPage() {
           }}
         >
           <h2 id="modules-heading" style={{ margin: 0, fontSize: "1.35rem" }}>
-            All AI Capabilities ({modules.length})
+            Specialist Subsystems ({modules.length})
           </h2>
           <Link href="/admin" style={{ fontSize: "0.9rem", color: "var(--brand)", fontWeight: 600 }}>
             Configure models & governance →
           </Link>
         </div>
 
-        <div className="grid-cards">
+        <div className="grid-cards stagger-grid">
           {modules.map((mod) => (
-            <article
+            <SpotlightCard
               key={mod.slug}
-              className="card"
+              as="article"
               style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: "0.85rem" }}
             >
               <div>
@@ -224,7 +262,7 @@ export default function CommandCenterPage() {
                 <span>Open Workspace</span>
                 <ArrowRight size={15} aria-hidden="true" />
               </Link>
-            </article>
+            </SpotlightCard>
           ))}
         </div>
       </section>

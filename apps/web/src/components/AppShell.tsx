@@ -24,6 +24,8 @@ import {
   CalendarClock,
   TrendingUp,
   Headphones,
+  Pause,
+  Play,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import type { PlatformStatus } from "@/lib/types";
@@ -53,7 +55,8 @@ const SPECIALIST_NAV = [
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [status, setStatus] = useState<PlatformStatus | null>(null);
-  const [theme, setTheme] = useState<"system" | "light" | "dark">("system");
+  const [theme, setTheme] = useState<"system" | "light" | "dark">("dark");
+  const [motionPaused, setMotionPaused] = useState(false);
   const statusDialogRef = useRef<HTMLDialogElement>(null);
   const statusTitleId = useId();
 
@@ -69,6 +72,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       root.setAttribute("data-theme", theme);
     }
   }, [theme]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (motionPaused) {
+      root.setAttribute("data-hud-motion", "paused");
+    } else {
+      root.removeAttribute("data-hud-motion");
+    }
+  }, [motionPaused]);
 
   // Progressive fallback for browsers lacking <dialog closedby="any">
   useEffect(() => {
@@ -188,6 +200,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
             <AuthDialog supabaseConfigured={Boolean(status?.auth.supabase_configured)} />
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setMotionPaused((prev) => !prev)}
+            >
+              {motionPaused ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}
+              <span>{motionPaused ? "Resume HUD Motion" : "Pause HUD Motion"}</span>
+            </button>
             <button
               type="button"
               className="btn"
