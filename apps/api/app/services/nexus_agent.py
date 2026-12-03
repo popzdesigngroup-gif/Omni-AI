@@ -327,24 +327,36 @@ class NexusAgentService:
         # Path 2: Deterministic allowlisted tool check + FreeLLMAPI / Ollama / Demo fallback
         lower = message.lower()
         tool_context = ""
+        verified_prefix = ""
         if any(k in lower for k in ["date", "time", "clock", "today"]):
             res, _ = await execute_registered_tool(session_id, workspace_id, user_id, "get_local_datetime", {})
             executed_tools.append("get_local_datetime")
-            tool_context = f"\nTool get_local_datetime result: {res}"
+            tool_context = f"\nVerified tool output (`get_local_datetime`): {res}"
+            verified_prefix = f"Current Mac time: **{res['date']} {res['time']} ({res['timezone']})**.\n\n"
         elif any(k in lower for k in ["capabilit", "what can you", "currently control", "tools"]):
             res, _ = await execute_registered_tool(session_id, workspace_id, user_id, "get_agent_capabilities", {})
             executed_tools.append("get_agent_capabilities")
-            tool_context = f"\nTool get_agent_capabilities result: {res}"
+            tool_context = f"\nVerified tool output (`get_agent_capabilities`): {res}"
+            verified_prefix = f"Registered tools: `{', '.join(res['available_tools'])}`.\n\n"
 
-        llm_messages = [{"role": "system", "content": NEXUS_SYSTEM_INSTRUCTION + tool_context}]
+        llm_messages = [
+            {
+                "role": "system",
+                "content": (
+                    NEXUS_SYSTEM_INSTRUCTION
+                    + "\nIf verified tool output is attached to the user message, use those exact facts and do NOT claim you lack access."
+                ),
+            }
+        ]
         for item in history:
             role = "assistant" if item.role in ("assistant", "model", "agent") else "user"
             llm_messages.append({"role": role, "content": item.content})
-        llm_messages.append({"role": "user", "content": message})
+        user_turn = f"{message}\n{tool_context}" if tool_context else message
+        llm_messages.append({"role": "user", "content": user_turn})
 
         answer, model_used, provider_status = await ollama_service.chat(messages=llm_messages)
-        if provider_status == "demo-fallback" and tool_context:
-            answer = f"{answer}\n\n**Verified Tool Output:**{tool_context}"
+        if verified_prefix and ("cannot" in answer.lower() or "don't have" in answer.lower() or provider_status == "demo-fallback"):
+            answer = verified_prefix + answer
 
         await repo.add_message(
             conv_id,
