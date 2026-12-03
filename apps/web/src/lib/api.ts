@@ -204,4 +204,15 @@ export const api = {
     apiFetch<{ deleted: boolean }>(`/api/mac/social/${draftId}`, {
       method: "DELETE",
     }),
+  nexusChat: (payload: { message: string; session_id?: string }) =>
+    apiFetch<{
+      session_id: string;
+      response: string;
+      tools_executed: string[];
+      model_used: string;
+      provider_status: string;
+    }>("/api/nexus/chat", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };

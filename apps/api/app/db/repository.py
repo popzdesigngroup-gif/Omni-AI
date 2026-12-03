@@ -175,6 +175,15 @@ class DatabaseRepository:
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS execution_logs (
+                    id TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL,
+                    tool_name TEXT NOT NULL,
+                    arguments TEXT NOT NULL DEFAULT '{}',
+                    result TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             now = _utc_now()
@@ -1128,6 +1137,118 @@ class DatabaseRepository:
             )
             await db.commit()
             return cur.rowcount > 0
+
+    # --- NEXUS Session & Tool Execution Logs ---
+
+    async def ensure_conversation_session(
+        self,
+        session_id: str,
+        workspace_id: str,
+        user_id: str,
+        title: str,
+        model_name: str,
+    ) -> str:
+        """Ensure a conversation row exists for a deterministic or UUID session_id."""
+        now = _utc_now()
+        if self.is_postgres:
+            # In Postgres, conversations.id is uuid; store deterministic UUIDv5 if non-UUID
+            try:
+                uuid.UUID(session_id)
+                conv_uuid = session_id
+            except ValueError:
+                conv_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"omniai:{session_id}"))
+            async with await psycopg.AsyncConnection.connect(self.database_url) as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        INSERT INTO public.conversations (id, workspace_id, user_id, title, module_slug, model_name)
+                        VALUES (%s, %s, %s, %s, 'nexus', %s)
+                        ON CONFLICT (id) DO NOTHING
+                        """,
+                        (conv_uuid, workspace_id, user_id, title, model_name),
+                    )
+                await conn.commit()
+            return conv_uuid
+
+        async with aiosqlite.connect(self._sqlite_path) as db:
+            await db.execute(
+                """
+                INSERT OR IGNORE INTO conversations (id, workspace_id, user_id, title, module_slug, model_name, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 'nexus', ?, ?, ?)
+                """,
+                (session_id, workspace_id, user_id, title, model_name, now, now),
+            )
+            await db.commit()
+        return session_id
+
+    async def save_execution_log(
+        self,
+        session_id: str,
+        tool_name: str,
+        arguments: dict[str, Any],
+        result: Any,
+        status: str,
+    ) -> None:
+        log_id = str(uuid.uuid4())
+        now = _utc_now()
+        if self.is_postgres:
+            async with await psycopg.AsyncConnection.connect(self.database_url) as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        INSERT INTO public.execution_logs (id, session_id, tool_name, arguments, result, status)
+                        VALUES (%s, %s, %s, %s::jsonb, %s, %s)
+                        """,
+                        (log_id, session_id, tool_name, json.dumps(arguments, default=str), str(result), status),
+                    )
+                await conn.commit()
+            return
+
+        async with aiosqlite.connect(self._sqlite_path) as db:
+            await db.execute(
+                """
+                INSERT INTO execution_logs (id, session_id, tool_name, arguments, result, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (log_id, session_id, tool_name, json.dumps(arguments, default=str), str(result), status, now),
+            )
+            await db.commit()
+
+    async def list_execution_logs(self, session_id: Optional[str] = None, limit: int = 30) -> list[dict[str, Any]]:
+        if self.is_postgres:
+            async with await psycopg.AsyncConnection.connect(self.database_url, row_factory=dict_row) as conn:
+                async with conn.cursor() as cur:
+                    if session_id:
+                        await cur.execute(
+                            "SELECT id::text, session_id, tool_name, arguments, result, status, created_at::text FROM public.execution_logs WHERE session_id = %s ORDER BY created_at DESC LIMIT %s",
+                            (session_id, limit),
+                        )
+                    else:
+                        await cur.execute(
+                            "SELECT id::text, session_id, tool_name, arguments, result, status, created_at::text FROM public.execution_logs ORDER BY created_at DESC LIMIT %s",
+                            (limit,),
+                        )
+                    return list(await cur.fetchall())
+
+        async with aiosqlite.connect(self._sqlite_path) as db:
+            db.row_factory = aiosqlite.Row
+            if session_id:
+                cur = await db.execute(
+                    "SELECT id, session_id, tool_name, arguments, result, status, created_at FROM execution_logs WHERE session_id = ? ORDER BY created_at DESC LIMIT ?",
+                    (session_id, limit),
+                )
+            else:
+                cur = await db.execute(
+                    "SELECT id, session_id, tool_name, arguments, result, status, created_at FROM execution_logs ORDER BY created_at DESC LIMIT ?",
+                    (limit,),
+                )
+            rows = await cur.fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["arguments"] = json.loads(d["arguments"] or "{}")
+                out.append(d)
+            return out
 
 
 _repo: Optional[DatabaseRepository] = None

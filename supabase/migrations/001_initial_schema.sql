@@ -144,6 +144,17 @@ create table if not exists public.social_drafts (
   updated_at timestamptz not null default now()
 );
 
+-- NEXUS Tool Execution Logs
+create table if not exists public.execution_logs (
+  id uuid primary key default gen_random_uuid(),
+  session_id text not null,
+  tool_name text not null,
+  arguments jsonb not null default '{}'::jsonb,
+  result text not null default '',
+  status text not null,
+  created_at timestamptz not null default now()
+);
+
 -- Seed default local workspace
 insert into public.workspaces (id, name, plan)
 values ('00000000-0000-0000-0000-000000000001', 'OmniAI Default Workspace', 'pro')

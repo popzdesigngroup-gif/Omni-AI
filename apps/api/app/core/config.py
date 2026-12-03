@@ -22,11 +22,16 @@ class Settings(BaseSettings):
     supabase_storage_bucket: str = "omniai-documents"
     auth_mode: str = "dev"  # "dev" | "supabase"
 
+    # Google Gemini (google-genai SDK)
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+    max_tool_rounds: int = 5
+
     # FreeLLMAPI unified OpenAI-compatible router
     freellmapi_base_url: str = "http://localhost:3001/v1"
     freellmapi_api_key: str = ""
     freellmapi_model: str = "qwen3.8-27b"
-    llm_provider: str = "auto"  # "auto" | "freellmapi" | "ollama"
+    llm_provider: str = "auto"  # "auto" | "gemini" | "freellmapi" | "ollama"
 
     # Local / Open-source Ollama configuration
     ollama_base_url: str = "http://localhost:11434"

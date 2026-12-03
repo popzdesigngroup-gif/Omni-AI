@@ -53,6 +53,13 @@ class OllamaService:
             "freellmapi",
         )
 
+    @property
+    def gemini_enabled(self) -> bool:
+        return bool(self.settings.gemini_api_key) and self.settings.llm_provider in (
+            "auto",
+            "gemini",
+        )
+
     async def _freellm_status(self) -> dict[str, Any]:
         if not self.settings.freellmapi_api_key:
             return {"online": False, "configured": False, "models": []}
@@ -103,17 +110,31 @@ class OllamaService:
         except Exception as exc:
             ollama_error = str(exc)
 
-        combined_models = list(dict.fromkeys([*freellm.get("models", []), *ollama_models]))
-        primary_online = freellm.get("online", False) or ollama_online
+        combined_models = list(
+            dict.fromkeys(
+                [
+                    *([self.settings.gemini_model] if self.gemini_enabled else []),
+                    *freellm.get("models", []),
+                    *ollama_models,
+                ]
+            )
+        )
+        primary_online = self.gemini_enabled or freellm.get("online", False) or ollama_online
         active_provider = (
-            "freellmapi"
+            "gemini"
+            if self.gemini_enabled and self.settings.llm_provider == "gemini"
+            else "freellmapi"
             if freellm.get("online") and self.settings.llm_provider != "ollama"
+            else "gemini"
+            if self.gemini_enabled
             else "ollama"
             if ollama_online
             else "demo-fallback"
         )
         default_chat = (
-            self.settings.freellmapi_model
+            self.settings.gemini_model
+            if active_provider == "gemini"
+            else self.settings.freellmapi_model
             if active_provider == "freellmapi"
             else self.settings.ollama_chat_model
         )
@@ -125,6 +146,7 @@ class OllamaService:
             "models": combined_models or [default_chat, self.settings.ollama_embed_model],
             "default_chat_model": default_chat,
             "default_embed_model": self.settings.ollama_embed_model,
+            "gemini_configured": self.gemini_enabled,
             "freellmapi": freellm,
             "ollama_online": ollama_online,
         }
@@ -140,6 +162,41 @@ class OllamaService:
         temperature: float = 0.3,
     ) -> tuple[str, str, str]:
         """Return (content, model_used, provider_status)."""
+        # 0. Try Google Gemini (google-genai) when configured and requested or set as primary
+        if self.gemini_enabled and (
+            self.settings.llm_provider == "gemini"
+            or (model and model.startswith("gemini"))
+            or not self.freellm_enabled
+        ):
+            try:
+                from google import genai
+                from google.genai import types
+
+                chosen_gemini = model if (model and model.startswith("gemini")) else self.settings.gemini_model
+                sys_inst = "\n".join(m["content"] for m in messages if m["role"] == "system") or None
+                contents = [
+                    types.Content(
+                        role="model" if m["role"] in ("assistant", "model") else "user",
+                        parts=[types.Part.from_text(text=m["content"])],
+                    )
+                    for m in messages
+                    if m["role"] != "system"
+                ]
+                client = genai.Client(api_key=self.settings.gemini_api_key)
+                resp = await client.aio.models.generate_content(
+                    model=chosen_gemini,
+                    contents=contents,
+                    config=types.GenerateContentConfig(
+                        system_instruction=sys_inst,
+                        temperature=temperature,
+                    ),
+                )
+                text = (resp.text or "").strip()
+                if text:
+                    return text, chosen_gemini, "gemini-live"
+            except Exception:
+                pass
+
         # 1. Try FreeLLMAPI (OpenAI-compatible) when configured
         if self.freellm_enabled:
             chosen_fl_model = (

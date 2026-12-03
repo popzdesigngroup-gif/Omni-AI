@@ -333,3 +333,75 @@ def test_mac_bridge_sandbox_and_social_approval(
     del_res = client.delete(f"/api/mac/social/{draft['id']}")
     assert del_res.status_code == 200
     assert del_res.json()["deleted"] is True
+
+
+def test_nexus_gemini_tool_calling_and_memory(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    from types import SimpleNamespace
+    from app.services import nexus_agent as nexus_mod
+
+    # 1. Verify tools list endpoint
+    tools_res = client.get("/api/nexus/tools")
+    assert tools_res.status_code == 200
+    assert "get_local_datetime" in tools_res.json()["registered_tools"]
+
+    # 2. Mock native google-genai multi-round function calling
+    calls = {"count": 0}
+
+    class FakeModels:
+        async def generate_content(self, **_kwargs):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                return SimpleNamespace(
+                    function_calls=[SimpleNamespace(name="get_local_datetime", args={})],
+                    candidates=[SimpleNamespace(content=nexus_mod.types.Content(role="model", parts=[nexus_mod.types.Part.from_text(text="call tool")]))],
+                    text="",
+                )
+            return SimpleNamespace(
+                function_calls=[],
+                candidates=[],
+                text="Your Mac local time was checked via get_local_datetime.",
+            )
+
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-gemini-key")
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    get_settings.cache_clear()
+    monkeypatch.setattr(
+        nexus_mod.nexus_agent,
+        "_create_gemini_client",
+        lambda _key: SimpleNamespace(aio=SimpleNamespace(models=FakeModels())),
+    )
+
+    chat_res = client.post(
+        "/api/nexus/chat",
+        json={"session_id": "test-session", "message": "What is the current date and time?"},
+    )
+    assert chat_res.status_code == 200
+    body = chat_res.json()
+    assert body["session_id"] == "test-session"
+    assert body["tools_executed"] == ["get_local_datetime"]
+    assert body["provider_status"] == "gemini-live"
+
+    logs_res = client.get("/api/nexus/logs?session_id=test-session")
+    assert logs_res.status_code == 200
+    assert any(l["tool_name"] == "get_local_datetime" and l["status"] == "success" for l in logs_res.json())
+
+    # 3. Verify unregistered tool is rejected cleanly in execution_logs
+    import asyncio
+    res, st = asyncio.run(
+        nexus_mod.execute_registered_tool(
+            "test-session", "00000000-0000-0000-0000-000000000001", "u1", "evil_shell", {}
+        )
+    )
+    assert st == "failed"
+    assert "Tool not registered" in res["error"]
+
+    # 4. Verify conversation memory persists across turns in fallback mode too
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("LLM_PROVIDER", "auto")
+    get_settings.cache_clear()
+    m1 = client.post("/api/nexus/chat", json={"session_id": "mem-session", "message": "My project is called ChargeMate."})
+    assert m1.status_code == 200
+    msgs = client.get("/api/chat/conversations/mem-session/messages").json()
+    assert any("ChargeMate" in m["content"] for m in msgs)

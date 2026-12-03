@@ -27,6 +27,7 @@ export default function CommandCenterPage() {
   const [holo, setHolo] = useState(true);
   const [reflex, setReflex] = useState(true);
   const [recognizedOperator, setRecognizedOperator] = useState<string | null>(null);
+  const [nexusSessionId, setNexusSessionId] = useState<string>("popz-jarvis-session");
 
   const [command, setCommand] = useState("");
   const [slashIndex, setSlashIndex] = useState(0);
@@ -142,7 +143,7 @@ export default function CommandCenterPage() {
         setSpeechText(codeRes.response);
         setViaSource(`via coding_assistant · ${lang} (${codeRes.syntax_check})`);
         voice.speak(`Generated ${lang} solution.`);
-      } else {
+      } else if (/\b(research|analyze|report|compare|presentation|workflow)\b/i.test(lower)) {
         const res = await api.orchestrate({
           goal,
           include_web_research: true,
@@ -150,6 +151,13 @@ export default function CommandCenterPage() {
         setSpeechText(res.final_output);
         setViaSource(`via ${res.selected_agents.join(" → ")} (${res.duration_ms} ms)`);
         voice.speak(res.final_output);
+      } else {
+        const res = await api.nexusChat({ message: goal, session_id: nexusSessionId });
+        setNexusSessionId(res.session_id);
+        setSpeechText(res.response);
+        const toolsTag = res.tools_executed.length ? ` • tools: ${res.tools_executed.join(", ")}` : "";
+        setViaSource(`via nexus_brain · ${res.model_used}${toolsTag}`);
+        voice.speak(res.response);
       }
       setCommand("");
       announce("POPZ J.A.R.V.I.S. directive completed.");
