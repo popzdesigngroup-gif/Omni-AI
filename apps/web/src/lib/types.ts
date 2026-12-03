@@ -208,3 +208,34 @@ export interface ScreenAnalyzeResponse {
   model_used: string;
   provider_status: string;
 }
+
+
+export interface MacStatusResponse {
+  platform: string;
+  is_macos: boolean;
+  workspace_dir: string;
+  workspace_file_count: number;
+  allowed_apps: string[];
+  mcp_tools: Array<{
+    name: string;
+    description: string;
+    parameters: Record<string, string>;
+  }>;
+  n8n_webhook_configured: boolean;
+}
+
+export interface WorkspaceFileItem {
+  relative_path: string;
+  size_bytes: number;
+  suffix: string;
+}
+
+export interface SocialDraftRecord {
+  id: string;
+  platform: "linkedin" | "x" | "instagram" | "youtube";
+  topic: string;
+  content: string;
+  status: "pending_approval" | "approved" | "published" | "discarded";
+  created_at: string;
+  updated_at: string;
+}

@@ -131,6 +131,19 @@ create table if not exists public.daily_tasks (
   created_at timestamptz not null default now()
 );
 
+-- Social Media Drafts with Human-in-the-loop Approval Guardrail
+create table if not exists public.social_drafts (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid references public.workspaces(id) on delete cascade,
+  user_id uuid,
+  platform text not null,
+  topic text not null,
+  content text not null,
+  status text not null default 'pending_approval',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 -- Seed default local workspace
 insert into public.workspaces (id, name, plan)
 values ('00000000-0000-0000-0000-000000000001', 'OmniAI Default Workspace', 'pro')

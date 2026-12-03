@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
 from app.db.repository import get_repository
-from app.routers import admin, chat, daily, documents, health, modules, orchestrator, research
+from app.routers import admin, chat, daily, documents, health, mac_agent, modules, orchestrator, research
 
 
 @asynccontextmanager
@@ -41,6 +41,7 @@ def create_app() -> FastAPI:
     app.include_router(modules.router)
     app.include_router(admin.router)
     app.include_router(daily.router)
+    app.include_router(mac_agent.router)
     return app
 
 

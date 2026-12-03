@@ -9,13 +9,16 @@ import type {
   DailyTaskRecord,
   DocumentQueryResponse,
   DocumentRecord,
+  MacStatusResponse,
   ModuleSpec,
   NewsItem,
   OrchestrateResponse,
   PlatformStatus,
   ResearchReportRecord,
   ScreenAnalyzeResponse,
+  SocialDraftRecord,
   StudyArtifactResponse,
+  WorkspaceFileItem,
 } from "./types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
@@ -164,5 +167,41 @@ export const api = {
     apiFetch<ScreenAnalyzeResponse>("/api/daily/screen", {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+
+  getMacStatus: () => apiFetch<MacStatusResponse>("/api/mac/status"),
+  launchMacApp: (payload: { app_name?: string; shortcut_name?: string; url?: string }) =>
+    apiFetch<{ executed: boolean; action: string; target: string; stderr?: string }>("/api/mac/app", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  createMacReminder: (payload: { title: string; list_name?: string; priority?: "low" | "medium" | "high" }) =>
+    apiFetch<{ task: DailyTaskRecord; apple_reminders_synced: boolean; message: string }>("/api/mac/reminder", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listWorkspaceFiles: () =>
+    apiFetch<{ workspace_dir: string; files: WorkspaceFileItem[] }>("/api/mac/workspace"),
+  analyzeWorkspaceFile: (payload: { relative_path: string; question?: string }) =>
+    apiFetch<{ relative_path: string; size_bytes: number; analysis: string; model_used: string; provider_status: string }>(
+      "/api/mac/workspace/analyze",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+  listSocialDrafts: () => apiFetch<SocialDraftRecord[]>("/api/mac/social"),
+  createSocialDraft: (payload: { topic: string; platform: "linkedin" | "x" | "instagram" | "youtube"; tone?: string }) =>
+    apiFetch<SocialDraftRecord>("/api/mac/social/draft", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  approveSocialDraft: (draftId: string) =>
+    apiFetch<{ draft: SocialDraftRecord; webhook_dispatched: boolean }>(`/api/mac/social/${draftId}/approve`, {
+      method: "POST",
+    }),
+  deleteSocialDraft: (draftId: string) =>
+    apiFetch<{ deleted: boolean }>(`/api/mac/social/${draftId}`, {
+      method: "DELETE",
     }),
 };

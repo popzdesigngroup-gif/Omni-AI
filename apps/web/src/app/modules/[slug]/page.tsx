@@ -1,9 +1,9 @@
 "use client";
 
 import React, { use, useEffect, useId, useState } from "react";
-import { Mic, MicOff, Play, Sparkles, Volume2, VolumeX } from "lucide-react";
+import { CheckCircle2, Mic, MicOff, Play, Sparkles, Trash2, Volume2, VolumeX } from "lucide-react";
 import { api } from "@/lib/api";
-import type { ModuleSpec } from "@/lib/types";
+import type { ModuleSpec, SocialDraftRecord } from "@/lib/types";
 import { useAnnouncer } from "@/components/LiveAnnouncer";
 import { useJarvisVoice } from "@/hooks/useJarvisVoice";
 import { FaceVisionPanel } from "@/components/FaceVisionModal";
@@ -30,6 +30,11 @@ export default function ModuleWorkspacePage({
   // Face recognition state for voice-assistant studio
   const [recognizedUser, setRecognizedUser] = useState<string | null>(null);
 
+  // Social Media human-approval queue
+  const [socialPlatform, setSocialPlatform] = useState<"linkedin" | "x" | "instagram" | "youtube">("linkedin");
+  const [socialDrafts, setSocialDrafts] = useState<SocialDraftRecord[]>([]);
+  const socialPlatformId = useId();
+
   const promptId = useId();
   const langId = useId();
   const taskTypeId = useId();
@@ -48,6 +53,9 @@ export default function ModuleWorkspacePage({
         setPrompt(data.sample_prompts[0] ?? "");
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Module not found."));
+    if (slug === "social-media") {
+      api.listSocialDrafts().then(setSocialDrafts).catch(() => setSocialDrafts([]));
+    }
   }, [slug]);
 
   const handleInvoke = async (e: React.FormEvent) => {
@@ -65,6 +73,14 @@ export default function ModuleWorkspacePage({
         });
         setOutput(res.response);
         setMeta(`Model: ${res.model_used} • Language: ${res.language} • Syntax: ${res.syntax_check}`);
+      } else if (slug === "social-media") {
+        const draft = await api.createSocialDraft({
+          topic: prompt.trim(),
+          platform: socialPlatform,
+        });
+        setSocialDrafts((prev) => [draft, ...prev]);
+        setOutput(draft.content);
+        setMeta(`Platform: ${draft.platform.toUpperCase()} • Status: ${draft.status} (Awaiting human approval)`);
       } else {
         const prefix =
           slug === "voice-assistant" && recognizedUser
@@ -196,6 +212,23 @@ export default function ModuleWorkspacePage({
         )}
 
         <form onSubmit={handleInvoke} style={{ display: "grid", gap: "0.85rem" }}>
+          {slug === "social-media" && (
+            <div className="field" style={{ maxWidth: "240px" }}>
+              <label htmlFor={socialPlatformId}>Target Platform</label>
+              <select
+                id={socialPlatformId}
+                className="select"
+                value={socialPlatform}
+                onChange={(e) => setSocialPlatform(e.target.value as typeof socialPlatform)}
+              >
+                <option value="linkedin">LinkedIn</option>
+                <option value="x">X / Twitter</option>
+                <option value="instagram">Instagram</option>
+                <option value="youtube">YouTube Shorts</option>
+              </select>
+            </div>
+          )}
+
           {slug === "coding-agent" && (
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "0.75rem" }}>
               <div className="field">
@@ -244,6 +277,23 @@ export default function ModuleWorkspacePage({
             />
           </div>
 
+          {slug === "social-media" && (
+            <div className="field" style={{ maxWidth: "240px" }}>
+              <label htmlFor={socialPlatformId}>Target Platform</label>
+              <select
+                id={socialPlatformId}
+                className="select"
+                value={socialPlatform}
+                onChange={(e) => setSocialPlatform(e.target.value as typeof socialPlatform)}
+              >
+                <option value="linkedin">LinkedIn</option>
+                <option value="x">X / Twitter</option>
+                <option value="instagram">Instagram</option>
+                <option value="youtube">YouTube Shorts</option>
+              </select>
+            </div>
+          )}
+
           {slug === "coding-agent" && (
             <div className="field">
               <label htmlFor={codeContextId}>Optional Existing Code / Stack Trace</label>
@@ -282,6 +332,64 @@ export default function ModuleWorkspacePage({
           </div>
         )}
       </section>
+
+      {slug === "social-media" && (
+        <section className="card" aria-labelledby="approval-queue-heading">
+          <h2 id="approval-queue-heading" style={{ marginTop: 0, fontSize: "1.15rem" }}>
+            Human-in-the-Loop Approval Queue ({socialDrafts.length})
+          </h2>
+          {socialDrafts.length === 0 ? (
+            <p style={{ margin: 0, color: "var(--text-muted)" }}>
+              No drafts queued yet. Generate a post above to stage it for approval.
+            </p>
+          ) : (
+            <div style={{ display: "grid", gap: "0.75rem" }}>
+              {socialDrafts.map((d) => (
+                <article key={d.id} className="card-elevated" style={{ display: "grid", gap: "0.5rem" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
+                    <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
+                      <span className="pill">{d.platform.toUpperCase()}</span>
+                      <span className={`pill ${d.status === "pending_approval" ? "pill-preview" : "pill-live"}`}>
+                        {d.status}
+                      </span>
+                    </div>
+                    <div style={{ display: "flex", gap: "0.4rem" }}>
+                      {d.status === "pending_approval" && (
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          onClick={async () => {
+                            const res = await api.approveSocialDraft(d.id);
+                            if (res.draft) {
+                              setSocialDrafts((prev) => prev.map((x) => (x.id === d.id ? res.draft : x)));
+                              announce("Social draft approved.");
+                            }
+                          }}
+                        >
+                          <CheckCircle2 size={14} aria-hidden="true" />
+                          <span>Approve</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn"
+                        aria-label={`Discard draft ${d.topic}`}
+                        onClick={async () => {
+                          await api.deleteSocialDraft(d.id);
+                          setSocialDrafts((prev) => prev.filter((x) => x.id !== d.id));
+                        }}
+                      >
+                        <Trash2 size={14} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                  <pre className="prose-pre" style={{ fontSize: "0.88rem" }}>{d.content}</pre>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </>
   );
 }

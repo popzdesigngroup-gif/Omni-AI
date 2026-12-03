@@ -185,8 +185,19 @@ export default function CommandCenterPage() {
     setViaSource("via j.a.r.v.i.s · routing");
 
     try {
+      // 0. Native macOS App Launch intent ("open vscode", "open safari", "open notes")
+      if (/^open\s+/i.test(lower)) {
+        const targetApp = goal.replace(/^open\s+/i, "").trim();
+        const launched = await api.launchMacApp({ app_name: targetApp });
+        const msg = launched.executed
+          ? `Launched ${launched.target} on your Mac, ${recognizedOperator ?? "sir"}.`
+          : `Could not launch ${launched.target}: ${launched.stderr || "check macOS Automation permissions"}`;
+        setSpeechText(msg);
+        setViaSource(`via mac_bridge · ${launched.target}`);
+        voice.speak(msg);
+      }
       // 1. Live News / Morning Briefing intent
-      if (/\b(news|headline|briefing|morning brief)\b/.test(lower)) {
+      else if (/\b(news|headline|briefing|morning brief)\b/.test(lower)) {
         const topicMatch = lower.replace(/^(fetch|get|show|give me|today'?s|latest)\s+/i, "").replace(/\b(news|headlines|briefing)\b/gi, "").trim();
         const brief = await api.getBriefing(topicMatch || "artificial intelligence and technology");
         const headlinesList = brief.news.slice(0, 4).map((n, i) => `${i + 1}. ${n.title} (${n.source})`).join("\n");
@@ -195,14 +206,29 @@ export default function CommandCenterPage() {
         setViaSource(`via daily_news · ${brief.model_used}`);
         voice.speak(brief.briefing);
       }
-      // 2. Daily Task / Reminder intent
+      // 2. Social Media Draft with Human Approval Guardrail
+      else if (/\b(draft|post|tweet|linkedin|instagram|youtube)\b.*\b(post|linkedin|x|twitter|instagram|youtube|thread)\b/i.test(lower)) {
+        const platform = lower.includes("linkedin")
+          ? "linkedin"
+          : lower.includes("instagram")
+            ? "instagram"
+            : lower.includes("youtube")
+              ? "youtube"
+              : "x";
+        const draft = await api.createSocialDraft({ topic: goal, platform });
+        const msg = `Drafted ${draft.platform.toUpperCase()} post (status: ${draft.status}):\n\n${draft.content}\n\nOpen Social Media Manager to approve before publishing.`;
+        setSpeechText(msg);
+        setViaSource("via social_guardrail · pending_approval");
+        voice.speak(`Created ${draft.platform} draft awaiting your approval.`);
+      }
+      // 3. Daily Task / Apple Reminder intent
       else if (/^(remind me|add task|todo:|task:)/i.test(lower)) {
         const cleanTitle = goal.replace(/^(remind me to|remind me|add task|todo:|task:)\s*/i, "").trim();
-        const created = await api.createTask({ title: cleanTitle || goal, priority: "medium" });
-        const msg = `Logged reminder, ${recognizedOperator ?? "sir"}: "${created.title}". View all tasks in the Daily Assistant Hub.`;
+        const created = await api.createMacReminder({ title: cleanTitle || goal, priority: "medium" });
+        const msg = `${created.message} Task: "${created.task.title}".`;
         setSpeechText(msg);
-        setViaSource("via daily_tasks · saved");
-        voice.speak(msg);
+        setViaSource(created.apple_reminders_synced ? "via apple_reminders · synced" : "via daily_tasks · saved");
+        voice.speak(`Logged reminder: ${created.task.title}`);
       }
       // 3. Coding Assistant intent
       else if (/\b(write|generate|debug|fix|refactor)\b.*\b(code|python|typescript|javascript|sql|function|api|script)\b/.test(lower)) {

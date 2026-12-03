@@ -19,6 +19,7 @@ from app.db.models import (
     ModuleSpec,
     ResearchReportRecord,
     ResearchSource,
+    SocialDraftRecord,
 )
 from app.services.registry import DEFAULT_MODULES
 
@@ -162,6 +163,17 @@ class DatabaseRepository:
                     due_label TEXT,
                     completed INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS social_drafts (
+                    id TEXT PRIMARY KEY,
+                    workspace_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    platform TEXT NOT NULL,
+                    topic TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending_approval',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
                 );
                 """
             )
@@ -995,6 +1007,124 @@ class DatabaseRepository:
             cur = await db.execute(
                 "DELETE FROM daily_tasks WHERE id = ? AND workspace_id = ?",
                 (task_id, workspace_id),
+            )
+            await db.commit()
+            return cur.rowcount > 0
+
+    # --- Social Drafts (Human-in-the-loop Approval Queue) ---
+
+    async def create_social_draft(
+        self,
+        workspace_id: str,
+        user_id: str,
+        platform: str,
+        topic: str,
+        content: str,
+    ) -> SocialDraftRecord:
+        draft_id = str(uuid.uuid4())
+        now = _utc_now()
+        if self.is_postgres:
+            async with await psycopg.AsyncConnection.connect(self.database_url) as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        INSERT INTO public.social_drafts (id, workspace_id, user_id, platform, topic, content, status)
+                        VALUES (%s, %s, %s, %s, %s, %s, 'pending_approval')
+                        """,
+                        (draft_id, workspace_id, user_id, platform, topic, content),
+                    )
+                await conn.commit()
+        else:
+            async with aiosqlite.connect(self._sqlite_path) as db:
+                await db.execute(
+                    """
+                    INSERT INTO social_drafts (id, workspace_id, user_id, platform, topic, content, status, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, 'pending_approval', ?, ?)
+                    """,
+                    (draft_id, workspace_id, user_id, platform, topic, content, now, now),
+                )
+                await db.commit()
+        return SocialDraftRecord(
+            id=draft_id,
+            platform=platform,  # type: ignore[arg-type]
+            topic=topic,
+            content=content,
+            status="pending_approval",
+            created_at=now,
+            updated_at=now,
+        )
+
+    async def list_social_drafts(self, workspace_id: str) -> list[SocialDraftRecord]:
+        if self.is_postgres:
+            async with await psycopg.AsyncConnection.connect(self.database_url, row_factory=dict_row) as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        SELECT id::text, platform, topic, content, status, created_at::text, updated_at::text
+                        FROM public.social_drafts
+                        WHERE workspace_id = %s
+                        ORDER BY updated_at DESC
+                        """,
+                        (workspace_id,),
+                    )
+                    return [SocialDraftRecord(**r) for r in await cur.fetchall()]
+        async with aiosqlite.connect(self._sqlite_path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                """
+                SELECT id, platform, topic, content, status, created_at, updated_at
+                FROM social_drafts
+                WHERE workspace_id = ?
+                ORDER BY updated_at DESC
+                """,
+                (workspace_id,),
+            ) as cursor:
+                rows = await cursor.fetchall()
+                return [SocialDraftRecord(**dict(r)) for r in rows]
+
+    async def update_social_draft_status(
+        self,
+        workspace_id: str,
+        draft_id: str,
+        status: str,
+    ) -> Optional[SocialDraftRecord]:
+        drafts = await self.list_social_drafts(workspace_id)
+        target = next((d for d in drafts if d.id == draft_id), None)
+        if not target:
+            return None
+        now = _utc_now()
+        if self.is_postgres:
+            async with await psycopg.AsyncConnection.connect(self.database_url) as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        "UPDATE public.social_drafts SET status = %s, updated_at = now() WHERE id = %s AND workspace_id = %s",
+                        (status, draft_id, workspace_id),
+                    )
+                await conn.commit()
+        else:
+            async with aiosqlite.connect(self._sqlite_path) as db:
+                await db.execute(
+                    "UPDATE social_drafts SET status = ?, updated_at = ? WHERE id = ? AND workspace_id = ?",
+                    (status, now, draft_id, workspace_id),
+                )
+                await db.commit()
+        return target.model_copy(update={"status": status, "updated_at": now})
+
+    async def delete_social_draft(self, workspace_id: str, draft_id: str) -> bool:
+        if self.is_postgres:
+            async with await psycopg.AsyncConnection.connect(self.database_url) as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        "DELETE FROM public.social_drafts WHERE id = %s AND workspace_id = %s",
+                        (draft_id, workspace_id),
+                    )
+                    deleted = cur.rowcount > 0
+                await conn.commit()
+                return deleted
+        async with aiosqlite.connect(self._sqlite_path) as db:
+            cur = await db.execute(
+                "DELETE FROM social_drafts WHERE id = ? AND workspace_id = ?",
+                (draft_id, workspace_id),
             )
             await db.commit()
             return cur.rowcount > 0

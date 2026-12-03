@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     ollama_embed_model: str = "nomic-embed-text"
     demo_fallback: bool = True
 
+    # Native macOS Bridge & Sandboxed Workspace
+    jarvis_workspace_dir: str = "~/JarvisWorkspace"
+    n8n_social_webhook_url: str = ""
+
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
     model_config = SettingsConfigDict(

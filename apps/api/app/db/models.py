@@ -185,3 +185,41 @@ class ScreenAnalyzeRequest(BaseModel):
         max_length=4000,
     )
     model: Optional[str] = None
+
+
+class MacAppLaunchRequest(BaseModel):
+    app_name: Optional[str] = Field(default=None, max_length=120)
+    shortcut_name: Optional[str] = Field(default=None, max_length=120)
+    url: Optional[str] = Field(default=None, max_length=500)
+
+
+class MacReminderRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=300)
+    list_name: str = "Reminders"
+    priority: Literal["low", "medium", "high"] = "medium"
+
+
+class WorkspaceAnalyzeRequest(BaseModel):
+    relative_path: str = Field(..., min_length=1, max_length=400)
+    question: str = Field(
+        default="Summarize this file, highlight key metrics or issues, and suggest next actions.",
+        min_length=2,
+        max_length=2000,
+    )
+
+
+class SocialDraftCreateRequest(BaseModel):
+    topic: str = Field(..., min_length=2, max_length=1000)
+    platform: Literal["linkedin", "x", "instagram", "youtube"] = "linkedin"
+    tone: str = "sharp, practical, executive"
+    model: Optional[str] = None
+
+
+class SocialDraftRecord(BaseModel):
+    id: str
+    platform: Literal["linkedin", "x", "instagram", "youtube"]
+    topic: str
+    content: str
+    status: Literal["pending_approval", "approved", "published", "discarded"]
+    created_at: str
+    updated_at: str

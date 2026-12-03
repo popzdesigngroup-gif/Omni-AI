@@ -268,3 +268,68 @@ def test_daily_news_tasks_and_coding_assistant(client: TestClient, monkeypatch: 
     deleted = client.delete(f"/api/daily/tasks/{task['id']}")
     assert deleted.status_code == 200
     assert deleted.json()["deleted"] is True
+
+
+def test_mac_bridge_sandbox_and_social_approval(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from types import SimpleNamespace
+    from app.services import mac_bridge as mac_mod
+
+    sandbox = tmp_path / "JarvisWorkspace"
+    sandbox.mkdir()
+    csv_file = sandbox / "sales.csv"
+    csv_file.write_text("month,revenue\nJan,12000\nFeb,15400\n", encoding="utf-8")
+
+    monkeypatch.setenv("JARVIS_WORKSPACE_DIR", str(sandbox))
+    get_settings.cache_clear()
+
+    # 1. Status & workspace listing
+    st = client.get("/api/mac/status")
+    assert st.status_code == 200
+    assert len(st.json()["mcp_tools"]) >= 5
+
+    ws = client.get("/api/mac/workspace")
+    assert ws.status_code == 200
+    assert any(f["relative_path"] == "sales.csv" for f in ws.json()["files"])
+
+    # 2. Path traversal blocked with 403
+    trav = client.post(
+        "/api/mac/workspace/analyze",
+        json={"relative_path": "../../etc/passwd", "question": "Read this"},
+    )
+    assert trav.status_code == 403
+
+    # 3. Sandboxed CSV analysis works
+    ana = client.post(
+        "/api/mac/workspace/analyze",
+        json={"relative_path": "sales.csv", "question": "Summarize revenue"},
+    )
+    assert ana.status_code == 200
+    assert ana.json()["relative_path"] == "sales.csv"
+
+    # 4. Mac app allowlist + mocked subprocess launch
+    bad_app = client.post("/api/mac/app", json={"app_name": "evil_binary"})
+    assert bad_app.status_code == 400
+
+    monkeypatch.setattr(mac_mod.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=0, stdout="", stderr=""))
+    ok_app = client.post("/api/mac/app", json={"app_name": "vscode"})
+    assert ok_app.status_code == 200
+    assert ok_app.json()["target"] == "Visual Studio Code"
+
+    # 5. Social media draft -> human approval workflow
+    draft_res = client.post(
+        "/api/mac/social/draft",
+        json={"topic": "OmniAI Jarvis Launch", "platform": "linkedin"},
+    )
+    assert draft_res.status_code == 200
+    draft = draft_res.json()
+    assert draft["status"] == "pending_approval"
+
+    app_res = client.post(f"/api/mac/social/{draft['id']}/approve")
+    assert app_res.status_code == 200
+    assert app_res.json()["draft"]["status"] == "approved"
+
+    del_res = client.delete(f"/api/mac/social/{draft['id']}")
+    assert del_res.status_code == 200
+    assert del_res.json()["deleted"] is True

@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useEffect, useId, useState } from "react";
-import { CheckSquare, Code2, ExternalLink, Newspaper, Plus, RefreshCw, Sparkles, Square, Trash2 } from "lucide-react";
+import { CheckSquare, Code2, ExternalLink, FolderOpen, Laptop, Newspaper, Plus, RefreshCw, Sparkles, Square, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
-import type { CodingAssistResponse, DailyBriefingResponse, DailyTaskRecord, NewsItem } from "@/lib/types";
+import type { CodingAssistResponse, DailyBriefingResponse, DailyTaskRecord, MacStatusResponse, NewsItem, WorkspaceFileItem } from "@/lib/types";
 import { useAnnouncer } from "@/components/LiveAnnouncer";
 import { SpotlightCard } from "@/components/SpotlightCard";
 import { ScreenMonitorPanel } from "@/components/ScreenMonitorPanel";
@@ -32,12 +32,24 @@ export default function DailyHubPage() {
   const [codeResult, setCodeResult] = useState<CodingAssistResponse | null>(null);
   const [runningCode, setRunningCode] = useState(false);
 
+  const [macStatus, setMacStatus] = useState<MacStatusResponse | null>(null);
+  const [wsFiles, setWsFiles] = useState<WorkspaceFileItem[]>([]);
+  const [wsAnalysis, setWsAnalysis] = useState<string | null>(null);
+  const [macFeedback, setMacFeedback] = useState<string | null>(null);
+
   const loadDailyData = async (selectedTopic: string) => {
     setLoadingNews(true);
     try {
-      const [n, t] = await Promise.all([api.getNews(selectedTopic, 6), api.listTasks()]);
+      const [n, t, ms, ws] = await Promise.all([
+        api.getNews(selectedTopic, 6),
+        api.listTasks(),
+        api.getMacStatus(),
+        api.listWorkspaceFiles(),
+      ]);
       setNews(n);
       setTasks(t);
+      setMacStatus(ms);
+      setWsFiles(ws.files);
     } finally {
       setLoadingNews(false);
     }
@@ -68,10 +80,22 @@ export default function DailyHubPage() {
   const handleAddTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!taskTitle.trim()) return;
-    const created = await api.createTask({ title: taskTitle.trim(), priority: taskPriority });
-    setTasks((prev) => [created, ...prev]);
+    const res = await api.createMacReminder({ title: taskTitle.trim(), priority: taskPriority });
+    setTasks((prev) => [res.task, ...prev]);
+    setMacFeedback(res.message);
     setTaskTitle("");
     announce("Task added.");
+  };
+
+  const handleLaunchApp = async (appName: string) => {
+    const res = await api.launchMacApp({ app_name: appName });
+    setMacFeedback(res.executed ? `Launched ${res.target}.` : `Launch note: ${res.stderr || "unsupported"}`);
+  };
+
+  const handleAnalyzeWorkspaceFile = async (relativePath: string) => {
+    const res = await api.analyzeWorkspaceFile({ relative_path: relativePath });
+    setWsAnalysis(res.analysis);
+    announce(`Analyzed ${relativePath}.`);
   };
 
   const handleToggleTask = async (task: DailyTaskRecord) => {
@@ -317,6 +341,67 @@ export default function DailyHubPage() {
           Live Screen Monitor
         </h2>
         <ScreenMonitorPanel />
+      </SpotlightCard>
+
+      <SpotlightCard as="section" aria-labelledby="mac-bridge-heading">
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem", marginBottom: "0.75rem" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            <Laptop size={18} aria-hidden="true" />
+            <h2 id="mac-bridge-heading" style={{ margin: 0, fontSize: "1.15rem" }}>
+              macOS OS Bridge & Sandboxed Workspace
+            </h2>
+          </div>
+          {macStatus && <span className="pill pill-live">{macStatus.platform} • {macStatus.mcp_tools.length} MCP Tools</span>}
+        </div>
+
+        <p style={{ margin: "0 0 0.75rem", fontSize: "0.88rem", color: "var(--text-muted)" }}>
+          Launch allowlisted Mac apps safely or inspect CSV/PDF/code inside <code>{macStatus?.workspace_dir ?? "~/JarvisWorkspace"}</code>.
+        </p>
+
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.45rem", marginBottom: "0.85rem" }}>
+          {["Visual Studio Code", "Slack", "Safari", "Notes", "Reminders", "Finder", "Terminal"].map((app) => (
+            <button key={app} type="button" className="btn" onClick={() => void handleLaunchApp(app)}>
+              Open {app}
+            </button>
+          ))}
+        </div>
+
+        {macFeedback && (
+          <div className="card-elevated" style={{ marginBottom: "0.85rem", fontSize: "0.88rem" }}>
+            {macFeedback}
+          </div>
+        )}
+
+        <div>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", marginBottom: "0.45rem", fontWeight: 600, fontSize: "0.9rem" }}>
+            <FolderOpen size={15} aria-hidden="true" />
+            <span>Sandboxed Workspace Files ({wsFiles.length})</span>
+          </div>
+          {wsFiles.length === 0 ? (
+            <p style={{ fontSize: "0.85rem", color: "var(--text-muted)", margin: 0 }}>
+              Drop any CSV, PDF, Markdown, or Python file into <code>{macStatus?.workspace_dir ?? "~/JarvisWorkspace"}</code> to analyze it here.
+            </p>
+          ) : (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.45rem" }}>
+              {wsFiles.map((f) => (
+                <button
+                  key={f.relative_path}
+                  type="button"
+                  className="btn"
+                  onClick={() => void handleAnalyzeWorkspaceFile(f.relative_path)}
+                >
+                  Analyze {f.relative_path}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {wsAnalysis && (
+          <div className="card-elevated" style={{ marginTop: "0.85rem" }}>
+            <pre className="prose-pre" style={{ fontSize: "0.9rem" }}>{wsAnalysis}</pre>
+          </div>
+        )}
       </SpotlightCard>
     </>
   );
